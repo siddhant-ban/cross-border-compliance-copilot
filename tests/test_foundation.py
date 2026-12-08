@@ -533,3 +533,58 @@ class TestPostgresJobQueue:
             assert fail_row is not None
             assert fail_row.status == JobStatus.FAILED.value
             assert fail_row.error_message == "simulated crash"
+
+    async def test_stale_lease_fencing_blocks_stale_complete_and_fail(
+        self, db_session_factory: async_sessionmaker[AsyncSession]
+    ) -> None:
+        queue = PostgresJobQueue(db_session_factory)
+        job_id = await queue.enqueue(
+            JobType.PACKET_AUDIT,
+            {"session_id": "sess-fence"},
+            idempotency_key="audit:sess-fence:snap-v1",
+        )
+
+        # worker-1 claims with expired lease, then worker-2 reclaims (attempts=2) and completes
+        claim_1 = await queue.claim_next("worker-1", lease_seconds=-1)
+        assert claim_1 is not None
+        assert claim_1.attempts == 1
+
+        claim_2 = await queue.claim_next("worker-2", lease_seconds=120)
+        assert claim_2 is not None
+        assert claim_2.attempts == 2
+
+        # Stale worker-1 cannot complete after worker-2 reclaimed
+        stale_complete = await queue.complete(
+            job_id,
+            result={"report_id": "stale-rep"},
+            worker_id="worker-1",
+            expected_attempts=1,
+        )
+        assert stale_complete is False
+
+        # Active worker-2 completes successfully
+        ok_complete = await queue.complete(
+            job_id,
+            result={"report_id": "winner-rep"},
+            worker_id="worker-2",
+            expected_attempts=2,
+        )
+        assert ok_complete is True
+
+        # Stale worker-1 cannot overwrite completed job with fail()
+        stale_fail = await queue.fail(
+            job_id,
+            "stale worker crash",
+            worker_id="worker-1",
+            expected_attempts=1,
+        )
+        assert stale_fail is False
+
+        async with db_session_factory() as session:
+            row = await session.get(JobRow, job_id)
+            assert row is not None
+            assert row.status == JobStatus.COMPLETED.value
+            assert row.worker_id == "worker-2"
+            assert row.attempts == 2
+            assert row.result == {"report_id": "winner-rep"}
+            assert row.error_message is None

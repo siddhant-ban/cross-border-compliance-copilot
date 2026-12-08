@@ -1,6 +1,6 @@
 """Database models, session management, and SKIP LOCKED job queue."""
 
-from compliance_copilot.db.jobs import ClaimedJob, PostgresJobQueue
+from compliance_copilot.db.jobs import ClaimedJob, PostgresJobQueue, StaleLeaseError
 from compliance_copilot.db.models import (
     AuditFindingRow,
     AuditReportRow,
@@ -39,6 +39,7 @@ __all__ = [
     "QaTurnRow",
     "RegulatoryDocumentRow",
     "SessionDocumentRow",
+    "StaleLeaseError",
     "TZDateTime",
     "create_async_engine_from_url",
     "create_session_factory",

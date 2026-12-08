@@ -22,7 +22,7 @@ from compliance_copilot.adapters.s3_object_store import S3ObjectStore
 from compliance_copilot.adapters.vllm_adapter import resolve_llm_port
 from compliance_copilot.audit.auditor import PacketAuditor
 from compliance_copilot.config import Settings
-from compliance_copilot.db.jobs import ClaimedJob, PostgresJobQueue
+from compliance_copilot.db.jobs import ClaimedJob, PostgresJobQueue, StaleLeaseError
 from compliance_copilot.db.models import AuditSessionRow, CorpusSnapshotRow
 from compliance_copilot.db.session import create_async_engine_from_url, create_session_factory
 from compliance_copilot.domain.models import JobType, RetrievalProfile
@@ -125,6 +125,8 @@ class ComplianceWorker:
                 corpus_snapshot_id=snapshot_id,
                 profile=profile,
                 job_id=job.id,
+                expected_worker_id=job.worker_id,
+                expected_attempts=job.attempts,
             )
             return {
                 "report_id": report.report_id,
@@ -223,19 +225,39 @@ class ComplianceWorker:
         _LOGGER.info("worker_job_claimed")
         try:
             result = await self.process_job(job)
-            await self._queue.complete(job.id, result=result)
-            _LOGGER.info("worker_job_completed", result=result)
+            completed = await self._queue.complete(
+                job.id,
+                result=result,
+                worker_id=job.worker_id,
+                expected_attempts=job.attempts,
+            )
+            if completed:
+                _LOGGER.info("worker_job_completed", result=result)
+            else:
+                _LOGGER.warning("worker_job_lease_lost_on_complete")
+            return True
+        except StaleLeaseError as exc:
+            _LOGGER.warning("worker_job_stale_lease", error=str(exc))
             return True
         except Exception as exc:
             _LOGGER.exception("worker_job_failed", error=str(exc))
-            if job.job_type == JobType.PACKET_AUDIT.value and "session_id" in job.payload:
+            failed_ack = await self._queue.fail(
+                job.id,
+                str(exc),
+                worker_id=job.worker_id,
+                expected_attempts=job.attempts,
+            )
+            if (
+                failed_ack
+                and job.job_type == JobType.PACKET_AUDIT.value
+                and "session_id" in job.payload
+            ):
                 session_id = str(job.payload["session_id"])
                 async with self._session_factory() as db_sess, db_sess.begin():
                     sess_row = await db_sess.get(AuditSessionRow, session_id)
                     if sess_row is not None and sess_row.status != "completed":
                         sess_row.status = "failed"
                         sess_row.updated_at = datetime.now(UTC)
-            await self._queue.fail(job.id, str(exc))
             return True
         finally:
             structlog.contextvars.clear_contextvars()

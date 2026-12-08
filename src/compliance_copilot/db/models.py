@@ -221,6 +221,7 @@ class JobRow(Base):
 
 class AuditReportRow(Base):
     __tablename__ = "audit_reports"
+    __table_args__ = (UniqueConstraint("job_id", name="uq_audit_report_job_id"),)
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     session_id: Mapped[str] = mapped_column(

@@ -33,17 +33,19 @@ from compliance_copilot.audit.session_manager import (
 )
 from compliance_copilot.audit.verifier import CitationVerifier, normalize_text
 from compliance_copilot.config import UPL_DISCLAIMER_TEXT, Settings
-from compliance_copilot.db.jobs import PostgresJobQueue
+from compliance_copilot.db.jobs import PostgresJobQueue, StaleLeaseError
 from compliance_copilot.db.models import (
     AuditFindingRow,
     AuditReportRow,
     AuditSessionRow,
+    JobRow,
     QaTurnRow,
     SessionDocumentRow,
 )
 from compliance_copilot.domain.models import (
     Authority,
     DocumentRole,
+    JobStatus,
     JobType,
     RetrievalProfile,
     SovereignMode,
@@ -56,6 +58,7 @@ from compliance_copilot.ingestion import (
     HierarchicalChunker,
 )
 from compliance_copilot.retrieval import HybridRetriever, RetrievalBundle, RetrievedClause
+from compliance_copilot.worker import ComplianceWorker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "data" / "corpus_manifest.yaml"
@@ -749,6 +752,183 @@ class TestPacketAuditorAndEndToEndInvariants:
             assert len(findings) == len(report_2.findings)
             obligation_ids = [f.obligation_id for f in findings]
             assert len(obligation_ids) == len(set(obligation_ids))
+
+        await qdrant.close()
+
+    async def test_rf5_stale_worker_fenced_by_auditor_and_compliance_worker(
+        self,
+        db_session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        qdrant = AsyncQdrantClient(":memory:")
+        retriever, adapter = await _seed_corpus(db_session_factory, qdrant, snapshot_id="snap-v1")
+        store = InMemoryObjectStore()
+        mgr = SessionManager(session_factory=db_session_factory, object_store=store)
+        queue = PostgresJobQueue(db_session_factory)
+
+        tx = TransactionProfile(
+            direction="import",
+            product_kind="hybrid",
+            origin_country="US",
+            destination_country="CA",
+            cusma_claimed=False,
+        )
+        session_id = await mgr.create_session(transaction=tx, title="Stale Lease Fencing")
+        await mgr.upload_document(
+            session_id=session_id,
+            filename="contract.md",
+            raw_bytes=b"Mandatory Software Royalty: CAD 10,000.00 as a condition of sale.",
+            document_role=DocumentRole.CONTRACT,
+        )
+        await mgr.upload_document(
+            session_id=session_id,
+            filename="invoice.md",
+            raw_bytes=(
+                b"Exporter Name: US Corp\n"
+                b"Importer Name: Maple Tech\n"
+                b"Description of Goods: Optical Switch\n"
+                b"HS Tariff Code: 8517.62.00\n"
+                b"Country of Origin: US\n"
+                b"Declared Value (CAD): 50,000.00\n"
+                b"Includes Software Royalty: No\n"
+            ),
+            document_role=DocumentRole.COMMERCIAL_INVOICE,
+        )
+
+        job_id = await queue.enqueue(
+            JobType.PACKET_AUDIT,
+            {"session_id": session_id, "corpus_snapshot_id": "snap-v1"},
+            idempotency_key=f"audit:{session_id}:snap-v1",
+        )
+
+        # worker-1 claims with expired lease; worker-2 reclaims (attempts=2) and runs to completion
+        claim_1 = await queue.claim_next("worker-1", lease_seconds=-1)
+        assert claim_1 is not None and claim_1.attempts == 1
+
+        claim_2 = await queue.claim_next("worker-2", lease_seconds=120)
+        assert claim_2 is not None and claim_2.attempts == 2
+
+        auditor = PacketAuditor(
+            session_factory=db_session_factory,
+            object_store=store,
+            retriever=retriever,
+            llm_port=DeterministicFallbackLlmAdapter(),
+        )
+        winner_report = await auditor.run_audit(
+            session_id=session_id,
+            corpus_snapshot_id="snap-v1",
+            profile=RetrievalProfile.BGE_M3,
+            job_id=claim_2.id,
+            expected_worker_id="worker-2",
+            expected_attempts=2,
+        )
+        assert (
+            await queue.complete(
+                claim_2.id,
+                result={"report_id": winner_report.report_id},
+                worker_id="worker-2",
+                expected_attempts=2,
+            )
+            is True
+        )
+
+        # Stale worker-1 attempts to persist audit -> raises StaleLeaseError, winner stays intact
+        with pytest.raises(StaleLeaseError):
+            await auditor.run_audit(
+                session_id=session_id,
+                corpus_snapshot_id="snap-v1",
+                profile=RetrievalProfile.BGE_M3,
+                job_id=claim_1.id,
+                expected_worker_id="worker-1",
+                expected_attempts=1,
+            )
+
+        async with db_session_factory() as session:
+            reports = (
+                await session.scalars(
+                    select(AuditReportRow).where(AuditReportRow.job_id == job_id)
+                )
+            ).all()
+            findings = (
+                await session.scalars(
+                    select(AuditFindingRow).where(AuditFindingRow.session_id == session_id)
+                )
+            ).all()
+            sess_row = await session.get(AuditSessionRow, session_id)
+            assert len(reports) == 1
+            assert reports[0].id == winner_report.report_id
+            assert len(findings) == len(winner_report.findings)
+            assert sess_row is not None and sess_row.status == "completed"
+
+        # ComplianceWorker.run_once handles StaleLeaseError cleanly on a reclaimed job
+        session_id_2 = await mgr.create_session(transaction=tx, title="Worker Stale Lease")
+        await mgr.upload_document(
+            session_id=session_id_2,
+            filename="contract.md",
+            raw_bytes=b"Mandatory Software Royalty: CAD 5,000.00",
+            document_role=DocumentRole.CONTRACT,
+        )
+        job_id_2 = await queue.enqueue(
+            JobType.PACKET_AUDIT,
+            {"session_id": session_id_2, "corpus_snapshot_id": "snap-v1"},
+            idempotency_key=f"audit:{session_id_2}:snap-v1",
+        )
+        stale_claim = await queue.claim_next("worker-stale", lease_seconds=-1)
+        assert stale_claim is not None
+
+        # Another worker reclaims and finishes job_id_2 before worker-stale runs process/complete
+        reclaim_2 = await queue.claim_next("worker-winner", lease_seconds=120)
+        assert reclaim_2 is not None and reclaim_2.attempts == 2
+        winner_2 = await auditor.run_audit(
+            session_id=session_id_2,
+            corpus_snapshot_id="snap-v1",
+            profile=RetrievalProfile.BGE_M3,
+            job_id=reclaim_2.id,
+            expected_worker_id="worker-winner",
+            expected_attempts=2,
+        )
+        assert (
+            await queue.complete(
+                reclaim_2.id,
+                result={"report_id": winner_2.report_id},
+                worker_id="worker-winner",
+                expected_attempts=2,
+            )
+            is True
+        )
+
+        # Simulate ComplianceWorker executing stale_claim via process_job / run_once error handling
+        worker = ComplianceWorker(
+            settings=Settings(_env_file=None, sovereign_mode=SovereignMode.ENCLAVE),
+            session_factory=db_session_factory,
+            object_store=store,
+            qdrant=qdrant,
+            retrieval_port=adapter,
+            llm_port=DeterministicFallbackLlmAdapter(),
+            worker_id="worker-stale",
+        )
+
+        # Inject stale_claim so ComplianceWorker.run_once exercises StaleLeaseError handling
+        async def _return_stale_claim(*_args: Any, **_kwargs: Any) -> Any:
+            return stale_claim
+
+        worker._queue.claim_next = _return_stale_claim  # type: ignore[method-assign]
+        handled = await worker.run_once()
+        assert handled is True
+
+        async with db_session_factory() as session:
+            job_row = await session.get(JobRow, job_id_2)
+            sess_row_2 = await session.get(AuditSessionRow, session_id_2)
+            reports_2 = (
+                await session.scalars(
+                    select(AuditReportRow).where(AuditReportRow.job_id == job_id_2)
+                )
+            ).all()
+            assert job_row is not None
+            assert job_row.status == JobStatus.COMPLETED.value
+            assert job_row.worker_id == "worker-winner"
+            assert sess_row_2 is not None and sess_row_2.status == "completed"
+            assert len(reports_2) == 1
+            assert reports_2[0].id == winner_2.report_id
 
         await qdrant.close()
 

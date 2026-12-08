@@ -30,10 +30,12 @@ from compliance_copilot.audit.schemas import (
 )
 from compliance_copilot.audit.verifier import CitationVerifier
 from compliance_copilot.config import UPL_DISCLAIMER_TEXT
+from compliance_copilot.db.jobs import StaleLeaseError
 from compliance_copilot.db.models import (
     AuditFindingRow,
     AuditReportRow,
     AuditSessionRow,
+    JobRow,
     ParentSectionRow,
     SessionDocumentRow,
 )
@@ -42,6 +44,7 @@ from compliance_copilot.domain.models import (
     Authority,
     CitationSpan,
     DocumentRole,
+    JobStatus,
     RetrievalProfile,
     RuleFinding,
     StageLatenciesMs,
@@ -247,17 +250,46 @@ class PacketAuditor:
 
         return {res.rule_id: res for res in results}
 
+    async def _assert_lease_active(
+        self,
+        session: AsyncSession,
+        job_id: str,
+        expected_worker_id: str | None,
+        expected_attempts: int | None,
+    ) -> None:
+        if expected_worker_id is None and expected_attempts is None:
+            return
+        job_row = await session.scalar(
+            select(JobRow).where(JobRow.id == job_id).with_for_update()
+        )
+        if (
+            job_row is None
+            or job_row.status != JobStatus.LEASED.value
+            or (expected_worker_id is not None and job_row.worker_id != expected_worker_id)
+            or (expected_attempts is not None and job_row.attempts != expected_attempts)
+        ):
+            raise StaleLeaseError(
+                f"Lease lost for job {job_id!r} "
+                f"(expected worker={expected_worker_id!r}, attempts={expected_attempts!r})."
+            )
+
     async def run_audit(
         self,
         session_id: str,
         corpus_snapshot_id: str,
         profile: RetrievalProfile,
         job_id: str | None = None,
+        expected_worker_id: str | None = None,
+        expected_attempts: int | None = None,
     ) -> AuditReport:
         """Execute an isolated compliance audit for session_id against corpus_snapshot_id."""
         total_start = time.perf_counter()
 
         async with self._session_factory() as session, session.begin():
+            if job_id is not None:
+                await self._assert_lease_active(
+                    session, job_id, expected_worker_id, expected_attempts
+                )
             session_row = await session.get(AuditSessionRow, session_id)
             if session_row is None:
                 raise ValueError(f"Audit session {session_id!r} not found.")
@@ -427,9 +459,12 @@ class PacketAuditor:
                 created_at=now,
             )
 
-            # RF-5 Idempotent persistence: replace any prior report tied to job_id atomically.
+            # RF-5 Idempotent persistence: fence job lease, then replace any prior report.
             async with self._session_factory() as session, session.begin():
                 if job_id is not None:
+                    await self._assert_lease_active(
+                        session, job_id, expected_worker_id, expected_attempts
+                    )
                     await session.execute(
                         delete(AuditReportRow).where(AuditReportRow.job_id == job_id)
                     )
@@ -480,6 +515,8 @@ class PacketAuditor:
                     sess_row.updated_at = now
 
             return report
+        except StaleLeaseError:
+            raise
         except Exception:
             async with self._session_factory() as session, session.begin():
                 sess_row = await session.get(AuditSessionRow, session_id)

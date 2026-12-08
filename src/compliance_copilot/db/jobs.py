@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from compliance_copilot.db.models import JobRow
 from compliance_copilot.domain.models import JobStatus, JobType
+
+
+class StaleLeaseError(RuntimeError):
+    """Raised when a worker attempts to commit or finalize a job after losing its lease."""
 
 
 class ClaimedJob(BaseModel):
@@ -110,24 +115,62 @@ class PostgresJobQueue:
                 worker_id=worker_id,
             )
 
-    async def complete(self, job_id: str, result: dict[str, Any] | None = None) -> None:
+    async def complete(
+        self,
+        job_id: str,
+        result: dict[str, Any] | None = None,
+        *,
+        worker_id: str | None = None,
+        expected_attempts: int | None = None,
+    ) -> bool:
         now = datetime.now(UTC)
         async with self._session_factory() as session, session.begin():
-            row = await session.get(JobRow, job_id)
-            if row is None:
-                return
-            row.status = JobStatus.COMPLETED.value
-            row.result = result
-            row.locked_until = None
-            row.updated_at = now
+            stmt = (
+                update(JobRow)
+                .where(
+                    JobRow.id == job_id,
+                    JobRow.status == JobStatus.LEASED.value,
+                )
+                .values(
+                    status=JobStatus.COMPLETED.value,
+                    result=result,
+                    locked_until=None,
+                    updated_at=now,
+                )
+            )
+            if worker_id is not None:
+                stmt = stmt.where(JobRow.worker_id == worker_id)
+            if expected_attempts is not None:
+                stmt = stmt.where(JobRow.attempts == expected_attempts)
+            res = cast(CursorResult[Any], await session.execute(stmt))
+            return res.rowcount == 1
 
-    async def fail(self, job_id: str, error_message: str) -> None:
+    async def fail(
+        self,
+        job_id: str,
+        error_message: str,
+        *,
+        worker_id: str | None = None,
+        expected_attempts: int | None = None,
+    ) -> bool:
         now = datetime.now(UTC)
         async with self._session_factory() as session, session.begin():
-            row = await session.get(JobRow, job_id)
-            if row is None:
-                return
-            row.status = JobStatus.FAILED.value
-            row.error_message = error_message
-            row.locked_until = None
-            row.updated_at = now
+            stmt = (
+                update(JobRow)
+                .where(
+                    JobRow.id == job_id,
+                    JobRow.status == JobStatus.LEASED.value,
+                )
+                .values(
+                    status=JobStatus.FAILED.value,
+                    error_message=error_message,
+                    locked_until=None,
+                    updated_at=now,
+                )
+            )
+            if worker_id is not None:
+                stmt = stmt.where(JobRow.worker_id == worker_id)
+            if expected_attempts is not None:
+                stmt = stmt.where(JobRow.attempts == expected_attempts)
+            res = cast(CursorResult[Any], await session.execute(stmt))
+            return res.rowcount == 1
