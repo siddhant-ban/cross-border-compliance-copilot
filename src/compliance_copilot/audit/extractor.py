@@ -1,0 +1,914 @@
+"""Bilingual (EN/FR) deterministic and optional LLM-fallback deal-packet extractor."""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from collections.abc import Sequence
+from typing import Any, Literal
+
+import yaml
+
+from compliance_copilot.audit.schemas import (
+    ExtractedBomSummary,
+    ExtractedCommercialInvoice,
+    ExtractedContract,
+    ExtractedCusmaCertificate,
+    ExtractedDealPacket,
+    ExtractedTechSpec,
+    TransactionProfile,
+)
+from compliance_copilot.domain.models import DocumentRole
+from compliance_copilot.ports.llm import LlmPort
+
+_FRONTMATTER_RE = re.compile(r"^\s*---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
+_JSON_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_KV_LINE_RE = re.compile(r"^\s*(?:[-*•]\s*)?([^:\n]{2,80}?)\s*:\s*(.+?)\s*$")
+_TABLE_ROW_RE = re.compile(r"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$")
+_INCOTERM_RE = re.compile(r"\b(EXW|FCA|CPT|CIP|DAP|DPU|DDP|FAS|FOB|CFR|CIF)\b")
+_EXPLICIT_KEY_BITS_RE = re.compile(
+    r"\b(?:aes[- ]?(56|128|192|256)|(\d{2,4})[- ]?(?:bit|bits))\b",
+    re.IGNORECASE,
+)
+_ENCRYPTION_TERM_RE = re.compile(
+    r"\b(?:aes|chacha20|3des|des|rsa|ecc|tls|ssl|encrypt\w*|chiffre\w*|cryptograph\w*)\b",
+    re.IGNORECASE,
+)
+_NO_ENCRYPTION_RE = re.compile(
+    r"\b(?:no\s+encryption|without\s+encryption|unencrypted|aucun\s+chiffrement|"
+    r"sans\s+chiffrement|non\s+chiffr[ée])\b",
+    re.IGNORECASE,
+)
+_BESPOKE_CRYPTO_RE = re.compile(
+    r"\b(?:custom\s+cryptograph\w*|bespoke\s+cryptograph\w*|custom/bespoke|"
+    r"cryptographie\s+sur\s+mesure|chiffrement\s+personnalis[ée])\b",
+    re.IGNORECASE,
+)
+_NO_ROYALTY_RE = re.compile(
+    r"\b(?:no\s+(?:mandatory\s+)?(?:software\s+)?royalt|aucune\s+redevance|sans\s+redevance)\b",
+    re.IGNORECASE,
+)
+_ROYALTY_PROSE_RE = re.compile(
+    r"\b(?:mandatory\s+software\s+royalt\w*|condition\s+of\s+sale|redevance\s+logicielle|"
+    r"condition\s+de\s+vente)\b",
+    re.IGNORECASE,
+)
+
+_PLACEHOLDER_STRINGS = frozenset(
+    {
+        "",
+        "missing",
+        "none",
+        "null",
+        "n/a",
+        "na",
+        "tbd",
+        "unspecified",
+        "unknown",
+        "pending",
+        "[omitted]",
+        "[missing]",
+        "omitted",
+        "non spécifié",
+        "non specifie",
+        "inconnu",
+        "manquant",
+        "à déterminer",
+        "a determiner",
+    }
+)
+
+_TRUE_TOKENS = frozenset(
+    {
+        "true",
+        "yes",
+        "oui",
+        "1",
+        "y",
+        "o",
+        "included",
+        "inclus",
+        "incluse",
+        "satisfied",
+        "satisfait",
+        "satisfaite",
+        "required",
+        "obligatoire",
+    }
+)
+
+_FALSE_TOKENS = frozenset(
+    {
+        "false",
+        "no",
+        "non",
+        "0",
+        "n",
+        "excluded",
+        "exclu",
+        "exclue",
+        "omitted",
+        "omis",
+        "omise",
+        "not included",
+        "non inclus",
+        "non incluse",
+        "not satisfied",
+        "non satisfait",
+        "not required",
+        "non obligatoire",
+    }
+)
+
+
+def _norm_key(raw: str) -> str:
+    cleaned = unicodedata.normalize("NFKC", raw).casefold()
+    cleaned = re.sub(r"[*_`]+", "", cleaned)
+    cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" :-")
+    return cleaned
+
+
+def _clean_val(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    text = unicodedata.normalize("NFKC", str(raw)).strip()
+    text = re.sub(r"^\*{1,2}|\*{1,2}$", "", text).strip()
+    if text.casefold() in _PLACEHOLDER_STRINGS:
+        return None
+    return text
+
+
+def _parse_bool(raw: Any) -> bool | None:
+    if isinstance(raw, bool):
+        return raw
+    val = _clean_val(raw)
+    if val is None:
+        return None
+    low = val.casefold()
+    if low in _TRUE_TOKENS:
+        return True
+    if low in _FALSE_TOKENS:
+        return False
+    if low.startswith(("yes,", "yes ", "oui,", "oui ", "true ", "included")):
+        return True
+    if low.startswith(("no,", "no ", "non,", "non ", "false ", "excluded", "not ")):
+        return False
+    return None
+
+
+def _parse_amount(raw: Any) -> float | None:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+    val = _clean_val(raw)
+    if val is None:
+        return None
+    # Strip trailing prose after numbers when structured line has extra words
+    match = re.search(r"[-+]?\d[\d\s,\u00a0\u202f]*(?:[.,]\d+)?", val)
+    if not match:
+        return None
+    num_str = match.group(0)
+    num_str = re.sub(r"[\s\u00a0\u202f]+", "", num_str)
+    if "," in num_str and "." in num_str:
+        num_str = num_str.replace(",", "")
+    elif "," in num_str:
+        if re.search(r",\d{1,2}$", num_str):
+            num_str = num_str.replace(",", ".")
+        else:
+            num_str = num_str.replace(",", "")
+    try:
+        return float(num_str)
+    except ValueError:
+        return None
+
+
+def _parse_int(raw: Any) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    val = _clean_val(raw)
+    if val is None:
+        return None
+    match = re.search(r"\b(\d+)\b", val)
+    if not match:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
+
+
+def _collect_structured_kv(text: str) -> dict[str, Any]:
+    """Collect normalized key-value pairs from JSON, YAML front-matter, tables, and Key: Value."""
+    kv: dict[str, Any] = {}
+
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            loaded = json.loads(stripped)
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    kv[_norm_key(str(k))] = v
+        except json.JSONDecodeError:
+            pass
+
+    for json_match in _JSON_FENCE_RE.finditer(text):
+        try:
+            loaded = json.loads(json_match.group(1))
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    kv[_norm_key(str(k))] = v
+        except json.JSONDecodeError:
+            pass
+
+    fm_match = _FRONTMATTER_RE.match(text)
+    if fm_match:
+        try:
+            loaded_yaml = yaml.safe_load(fm_match.group(1))
+            if isinstance(loaded_yaml, dict):
+                for k, v in loaded_yaml.items():
+                    kv[_norm_key(str(k))] = v
+        except yaml.YAMLError:
+            pass
+
+    for line in text.splitlines():
+        t_match = _TABLE_ROW_RE.match(line)
+        if t_match:
+            raw_k, raw_v = t_match.group(1), t_match.group(2)
+            if set(raw_k.strip()) <= {"-", ":"} or set(raw_v.strip()) <= {"-", ":"}:
+                continue
+            nk = _norm_key(raw_k)
+            if nk and nk not in {"field", "champ", "element", "clé", "key"}:
+                kv[nk] = raw_v.strip()
+            continue
+
+        kv_match = _KV_LINE_RE.match(line)
+        if kv_match:
+            raw_k, raw_v = kv_match.group(1), kv_match.group(2)
+            nk = _norm_key(raw_k)
+            if nk:
+                kv[nk] = raw_v.strip()
+
+    return kv
+
+
+def _lookup(kv: dict[str, Any], aliases: Sequence[str]) -> Any:
+    for alias in aliases:
+        norm_alias = _norm_key(alias)
+        if norm_alias in kv:
+            return kv[norm_alias]
+    for alias in aliases:
+        norm_alias = _norm_key(alias)
+        for k, v in kv.items():
+            if norm_alias in k:
+                return v
+    return None
+
+
+def _extract_contract(text: str) -> ExtractedContract:
+    kv = _collect_structured_kv(text)
+
+    royalty_raw = _lookup(
+        kv,
+        [
+            "mandatory_software_royalty_cad",
+            "mandatory software royalty",
+            "software royalty",
+            "royalty amount",
+            "redevance logicielle obligatoire",
+            "redevance logicielle",
+            "montant de la redevance",
+        ],
+    )
+    royalty_amt = _parse_amount(royalty_raw) or 0.0
+
+    royalty_req_raw = _lookup(
+        kv,
+        [
+            "royalty_required",
+            "royalty required",
+            "redevance obligatoire",
+            "redevance requise",
+        ],
+    )
+    royalty_req_bool = _parse_bool(royalty_req_raw)
+    if royalty_req_bool is None:
+        if royalty_amt > 0.0:
+            royalty_req = True
+        elif _NO_ROYALTY_RE.search(text):
+            royalty_req = False
+        else:
+            royalty_req = bool(_ROYALTY_PROSE_RE.search(text))
+    else:
+        royalty_req = royalty_req_bool or royalty_amt > 0.0
+
+    assist_raw = _lookup(
+        kv,
+        [
+            "assist_value_cad",
+            "buyer assists value",
+            "buyer assists",
+            "assist value",
+            "assists value",
+            "assists",
+            "valeur des apports",
+            "apports de l'acheteur",
+            "apports",
+            "outillage",
+        ],
+    )
+    assist_amt = _parse_amount(assist_raw) or 0.0
+
+    incoterm_raw = _clean_val(_lookup(kv, ["incoterm", "incoterms"]))
+    if incoterm_raw is not None:
+        inc_match = _INCOTERM_RE.search(incoterm_raw.upper())
+        incoterm = inc_match.group(1) if inc_match else incoterm_raw
+    else:
+        inc_match = _INCOTERM_RE.search(text)
+        incoterm = inc_match.group(1) if inc_match else None
+
+    gov_law = _clean_val(
+        _lookup(
+            kv,
+            ["governing_law", "governing law", "droit applicable", "loi applicable"],
+        )
+    )
+
+    quotes: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if re.search(
+            r"(royalt|redevance|assist|apport|outillage|condition of sale|condition de vente)",
+            stripped,
+            re.IGNORECASE,
+        ):
+            quotes.append(stripped)
+        if len(quotes) >= 5:
+            break
+
+    return ExtractedContract(
+        royalty_required=royalty_req,
+        mandatory_software_royalty_cad=royalty_amt,
+        assist_value_cad=assist_amt,
+        incoterm=incoterm,
+        governing_law=gov_law,
+        evidence_quotes=quotes,
+    )
+
+
+def _extract_invoice(text: str) -> ExtractedCommercialInvoice:
+    kv = _collect_structured_kv(text)
+
+    declared_raw = _lookup(
+        kv,
+        [
+            "declared_value_cad",
+            "declared value",
+            "total declared value",
+            "value for duty",
+            "price paid or payable",
+            "invoice total",
+            "total value",
+            "valeur déclarée",
+            "valeur declaree",
+            "montant total",
+            "prix payé ou à payer",
+            "total facture",
+        ],
+    )
+    declared_val = _parse_amount(declared_raw)
+
+    currency = _clean_val(_lookup(kv, ["currency", "devise"])) or "CAD"
+    currency = currency.upper()[:8]
+
+    inc_royalty = _parse_bool(
+        _lookup(
+            kv,
+            [
+                "includes_software_royalty",
+                "includes software royalty",
+                "software royalty included",
+                "royalty included",
+                "inclut redevance logicielle",
+                "redevance logicielle incluse",
+                "redevance incluse",
+            ],
+        )
+    )
+    inc_assists = _parse_bool(
+        _lookup(
+            kv,
+            [
+                "includes_assists",
+                "includes assists",
+                "assists included",
+                "inclut apports",
+                "apports inclus",
+            ],
+        )
+    )
+
+    exporter = _clean_val(
+        _lookup(
+            kv,
+            [
+                "exporter_name",
+                "exporter name",
+                "exporter",
+                "vendor",
+                "seller",
+                "exportateur",
+                "nom de l'exportateur",
+                "vendeur",
+                "fournisseur",
+            ],
+        )
+    )
+    importer = _clean_val(
+        _lookup(
+            kv,
+            [
+                "importer_name",
+                "importer name",
+                "importer",
+                "consignee",
+                "buyer",
+                "importateur",
+                "nom de l'importateur",
+                "destinataire",
+                "acheteur",
+            ],
+        )
+    )
+    hs_code = _clean_val(
+        _lookup(
+            kv,
+            [
+                "hs_tariff_code",
+                "hs tariff code",
+                "hs tariff classification",
+                "hs classification",
+                "hs code",
+                "tariff code",
+                "code sh",
+                "classement sh",
+                "numéro tarifaire",
+                "numero tarifaire",
+            ],
+        )
+    )
+    origin = _clean_val(
+        _lookup(
+            kv,
+            [
+                "country_of_origin",
+                "country of origin",
+                "origin country",
+                "pays d'origine",
+                "pays dorigine",
+                "origine",
+            ],
+        )
+    )
+    desc = _clean_val(
+        _lookup(
+            kv,
+            [
+                "description_of_goods",
+                "description of goods",
+                "goods description",
+                "description des marchandises",
+                "désignation des marchandises",
+                "designation des marchandises",
+                "description",
+            ],
+        )
+    )
+
+    return ExtractedCommercialInvoice(
+        declared_value_cad=declared_val,
+        currency=currency,
+        includes_software_royalty=bool(inc_royalty) if inc_royalty is not None else False,
+        includes_assists=bool(inc_assists) if inc_assists is not None else False,
+        exporter_name=exporter,
+        importer_name=importer,
+        hs_tariff_code=hs_code,
+        country_of_origin=origin,
+        description_of_goods=desc,
+    )
+
+
+def _normalize_certifier_role(raw: Any) -> Literal["importer", "exporter", "producer"] | None:
+    val = _clean_val(raw)
+    if val is None:
+        return None
+    low = val.casefold()
+    if "export" in low:
+        return "exporter"
+    if "import" in low:
+        return "importer"
+    if "produc" in low or "product" in low:
+        return "producer"
+    return None
+
+
+def _extract_cusma(text: str) -> ExtractedCusmaCertificate:
+    kv = _collect_structured_kv(text)
+
+    role = _normalize_certifier_role(
+        _lookup(
+            kv,
+            [
+                "certifier_role",
+                "certifier role",
+                "certifier type",
+                "qualité du certificateur",
+                "qualite du certificateur",
+                "rôle du certificateur",
+                "role du certificateur",
+            ],
+        )
+    )
+    cert_name = _clean_val(
+        _lookup(kv, ["certifier_name", "certifier name", "nom du certificateur"])
+    )
+    cert_title = _clean_val(
+        _lookup(
+            kv,
+            [
+                "certifier_title",
+                "certifier title",
+                "titre du certificateur",
+                "poste du certificateur",
+                "title",
+                "titre",
+            ],
+        )
+    )
+    exporter = _clean_val(
+        _lookup(kv, ["exporter_name", "exporter name", "exporter", "exportateur"])
+    )
+    producer = _clean_val(
+        _lookup(kv, ["producer_name", "producer name", "producer", "producteur"])
+    )
+    importer = _clean_val(
+        _lookup(kv, ["importer_name", "importer name", "importer", "importateur"])
+    )
+    hs_cls = _clean_val(
+        _lookup(
+            kv,
+            [
+                "hs_classification",
+                "hs classification",
+                "hs tariff",
+                "hs code",
+                "classement sh",
+                "code sh",
+            ],
+        )
+    )
+    criterion = _clean_val(
+        _lookup(
+            kv,
+            [
+                "origin_criterion",
+                "origin criterion",
+                "origin criteria",
+                "critère d'origine",
+                "critere d'origine",
+                "critère dorigine",
+            ],
+        )
+    )
+    blanket = _clean_val(
+        _lookup(
+            kv,
+            [
+                "blanket_period",
+                "blanket period",
+                "période globale",
+                "periode globale",
+                "période couverte",
+            ],
+        )
+    )
+    sig_date = _clean_val(
+        _lookup(
+            kv,
+            [
+                "authorized_signature_date",
+                "authorized signature date",
+                "signature date",
+                "signed date",
+                "date de signature autorisée",
+                "date de signature autorisee",
+                "date de signature",
+            ],
+        )
+    )
+
+    return ExtractedCusmaCertificate(
+        certifier_role=role,
+        certifier_name=cert_name,
+        certifier_title=cert_title,
+        exporter_name=exporter,
+        producer_name=producer,
+        importer_name=importer,
+        hs_classification=hs_cls,
+        origin_criterion=criterion,
+        blanket_period=blanket,
+        authorized_signature_date=sig_date,
+    )
+
+
+def _extract_tech_spec(text: str) -> ExtractedTechSpec:
+    kv = _collect_structured_kv(text)
+
+    uses_enc_raw = _lookup(
+        kv,
+        [
+            "uses_encryption",
+            "uses encryption",
+            "encryption used",
+            "utilise le chiffrement",
+            "chiffrement utilisé",
+            "chiffrement",
+            "encryption",
+        ],
+    )
+    uses_enc_bool = _parse_bool(uses_enc_raw)
+    if uses_enc_bool is None:
+        if _NO_ENCRYPTION_RE.search(text):
+            uses_enc = False
+        else:
+            uses_enc = bool(_ENCRYPTION_TERM_RE.search(text))
+    else:
+        uses_enc = uses_enc_bool
+
+    key_bits_raw = _lookup(
+        kv,
+        [
+            "symmetric_key_bits",
+            "symmetric key length",
+            "symmetric key bits",
+            "key length",
+            "key size",
+            "longueur de clé symétrique",
+            "longueur de cle symetrique",
+            "longueur de clé",
+            "longueur de cle",
+            "taille de clé",
+        ],
+    )
+    key_bits = _parse_int(key_bits_raw)
+    if key_bits is None and key_bits_raw is None:
+        # Only inspect prose for explicit numeric bit-length; plain "AES encryption" stays None.
+        bit_match = _EXPLICIT_KEY_BITS_RE.search(text)
+        if bit_match:
+            val_str = bit_match.group(1) or bit_match.group(2)
+            key_bits = int(val_str)
+
+    mass_market_raw = _lookup(
+        kv,
+        [
+            "is_mass_market_retail",
+            "mass-market retail",
+            "mass market retail",
+            "mass market",
+            "mass-market",
+            "note 3 mass-market",
+            "grand public",
+            "vente au détail grand public",
+            "vente au detail grand public",
+        ],
+    )
+    mass_market = _parse_bool(mass_market_raw)
+
+    bespoke_raw = _lookup(
+        kv,
+        [
+            "is_custom_bespoke_crypto",
+            "custom/bespoke crypto",
+            "custom crypto",
+            "bespoke crypto",
+            "cryptographie sur mesure",
+            "chiffrement personnalisé",
+        ],
+    )
+    bespoke_bool = _parse_bool(bespoke_raw)
+    is_bespoke = bool(_BESPOKE_CRYPTO_RE.search(text)) if bespoke_bool is None else bespoke_bool
+
+    eccn_hint = _clean_val(
+        _lookup(kv, ["eccn_or_ecl_hint", "eccn", "ecl", "ecl hint", "classification"])
+    )
+    enc_desc = _clean_val(
+        _lookup(
+            kv,
+            [
+                "encryption_description",
+                "encryption description",
+                "description du chiffrement",
+                "algorithm",
+                "algorithme",
+            ],
+        )
+    )
+    if enc_desc is None and uses_enc:
+        enc_desc = text.strip()[:240]
+
+    return ExtractedTechSpec(
+        uses_encryption=uses_enc,
+        symmetric_key_bits=key_bits,
+        is_mass_market_retail=mass_market,
+        is_custom_bespoke_crypto=is_bespoke,
+        eccn_or_ecl_hint=eccn_hint,
+        encryption_description=enc_desc,
+    )
+
+
+def _extract_bom(text: str) -> ExtractedBomSummary:
+    kv = _collect_structured_kv(text)
+
+    tv = _parse_amount(
+        _lookup(
+            kv,
+            [
+                "transaction_value_cad",
+                "transaction value",
+                "valeur transactionnelle",
+            ],
+        )
+    )
+    nc = _parse_amount(
+        _lookup(
+            kv,
+            [
+                "net_cost_cad",
+                "net cost",
+                "coût net",
+                "cout net",
+            ],
+        )
+    )
+    non_orig = _parse_amount(
+        _lookup(
+            kv,
+            [
+                "non_originating_value_cad",
+                "non-originating value",
+                "non originating value",
+                "non-originating material value",
+                "valeur des matières non originaires",
+                "valeur des matieres non originaires",
+                "matières non originaires",
+                "matieres non originaires",
+            ],
+        )
+    )
+    tariff_shift = _parse_bool(
+        _lookup(
+            kv,
+            [
+                "hs_tariff_change_satisfied",
+                "hs tariff change satisfied",
+                "tariff shift satisfied",
+                "tariff change satisfied",
+                "changement tarifaire sh satisfait",
+                "changement de classification tarifaire",
+            ],
+        )
+    )
+
+    return ExtractedBomSummary(
+        transaction_value_cad=tv,
+        net_cost_cad=nc,
+        non_originating_value_cad=non_orig,
+        hs_tariff_change_satisfied=tariff_shift,
+    )
+
+
+class PacketExtractor:
+    """Extracts structured deal-packet facts from EN/FR documents (+ optional LLM fallback)."""
+
+    def __init__(self, llm_port: LlmPort | None = None) -> None:
+        self._llm_port = llm_port
+
+    def extract(
+        self,
+        session_id: str,
+        documents: Sequence[tuple[DocumentRole, str]],
+        tx: TransactionProfile,
+    ) -> ExtractedDealPacket:
+        """Deterministically parse bilingual deal-packet documents into ExtractedDealPacket."""
+        grouped: dict[DocumentRole, list[str]] = {}
+        raw_sections_by_doc: dict[str, str] = {}
+
+        for role, text in documents:
+            grouped.setdefault(role, []).append(text)
+
+        for role, chunks in grouped.items():
+            raw_sections_by_doc[role.value] = "\n\n---\n\n".join(chunks)
+
+        contract = (
+            _extract_contract(raw_sections_by_doc[DocumentRole.CONTRACT.value])
+            if DocumentRole.CONTRACT in grouped
+            else None
+        )
+        invoice = (
+            _extract_invoice(raw_sections_by_doc[DocumentRole.COMMERCIAL_INVOICE.value])
+            if DocumentRole.COMMERCIAL_INVOICE in grouped
+            else None
+        )
+        cusma_cert = (
+            _extract_cusma(raw_sections_by_doc[DocumentRole.CUSMA_CERTIFICATE.value])
+            if DocumentRole.CUSMA_CERTIFICATE in grouped
+            else None
+        )
+        tech_spec = (
+            _extract_tech_spec(raw_sections_by_doc[DocumentRole.TECH_SPEC.value])
+            if DocumentRole.TECH_SPEC in grouped
+            else None
+        )
+        bom = (
+            _extract_bom(raw_sections_by_doc[DocumentRole.BOM_SUMMARY.value])
+            if DocumentRole.BOM_SUMMARY in grouped
+            else None
+        )
+
+        return ExtractedDealPacket(
+            session_id=session_id,
+            transaction=tx,
+            contract=contract,
+            invoice=invoice,
+            cusma_certificate=cusma_cert,
+            tech_spec=tech_spec,
+            bom=bom,
+            raw_sections_by_doc=raw_sections_by_doc,
+        )
+
+    async def aextract(
+        self,
+        session_id: str,
+        documents: Sequence[tuple[DocumentRole, str]],
+        tx: TransactionProfile,
+        llm_port: LlmPort | None = None,
+    ) -> ExtractedDealPacket:
+        """Extract deterministically, then run optional LlmPort fallback on unstructured gaps."""
+        packet = self.extract(session_id=session_id, documents=documents, tx=tx)
+        port = llm_port or self._llm_port
+        if port is None:
+            return packet
+
+        if (
+            packet.tech_spec is not None
+            and DocumentRole.TECH_SPEC.value in packet.raw_sections_by_doc
+            and packet.tech_spec.uses_encryption
+            and (
+                packet.tech_spec.symmetric_key_bits is None
+                or packet.tech_spec.is_mass_market_retail is None
+            )
+        ):
+            raw_tech = packet.raw_sections_by_doc[DocumentRole.TECH_SPEC.value]
+            llm_res = await port.generate_structured(
+                system_prompt=(
+                    "Extract exact cryptographic facts from the technical specification. "
+                    "Do NOT guess missing symmetric_key_bits or is_mass_market_retail; leave "
+                    "them null if not explicitly stated."
+                ),
+                user_prompt=raw_tech,
+                schema=ExtractedTechSpec,
+                temperature=0.0,
+            )
+            merged_tech = packet.tech_spec.model_copy(
+                update={
+                    k: v
+                    for k, v in llm_res.parsed.model_dump().items()
+                    if v is not None and getattr(packet.tech_spec, k) is None
+                }
+            )
+            packet = packet.model_copy(update={"tech_spec": merged_tech})
+
+        if (
+            packet.invoice is not None
+            and DocumentRole.COMMERCIAL_INVOICE.value in packet.raw_sections_by_doc
+            and packet.invoice.declared_value_cad is None
+        ):
+            raw_inv = packet.raw_sections_by_doc[DocumentRole.COMMERCIAL_INVOICE.value]
+            llm_inv = await port.generate_structured(
+                system_prompt="Extract commercial invoice fields accurately from the text.",
+                user_prompt=raw_inv,
+                schema=ExtractedCommercialInvoice,
+                temperature=0.0,
+            )
+            merged_inv = packet.invoice.model_copy(
+                update={
+                    k: v
+                    for k, v in llm_inv.parsed.model_dump().items()
+                    if v is not None and getattr(packet.invoice, k) is None
+                }
+            )
+            packet = packet.model_copy(update={"invoice": merged_inv})
+
+        return packet
