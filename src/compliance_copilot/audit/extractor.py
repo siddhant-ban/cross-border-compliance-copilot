@@ -682,6 +682,9 @@ def _extract_tech_spec(text: str) -> ExtractedTechSpec:
             "grand public",
             "vente au détail grand public",
             "vente au detail grand public",
+            "distribution de masse au détail",
+            "distribution de masse au detail",
+            "distribution de masse",
         ],
     )
     mass_market = _parse_bool(mass_market_raw)
