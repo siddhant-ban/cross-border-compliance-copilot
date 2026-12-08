@@ -1,0 +1,42 @@
+version: v1
+authority: CBSA
+playbook_id: cbsa_import_valuation_v1
+title: CBSA Import Valuation & Commercial Invoice Compliance
+obligations:
+  - obligation_id: CBSA-D1-4-1-CI1-COMPLETENESS
+    authority: CBSA
+    title: CBSA D1-4-1 Commercial Invoice (CI1) Mandatory Data Elements
+    severity: high
+    query_hint: "CBSA Memorandum D1-4-1 Canada Customs Invoice CI1 mandatory fields exporter importer HS tariff value"
+    deterministic_rule_ids:
+      - CBSA-D1-4-1-CI1-COMPLETENESS
+    requires_llm_adjudication: false
+    when:
+      directions:
+        - import
+
+  - obligation_id: CBSA-D13-ROYALTY-INCLUSION
+    authority: CBSA
+    title: CBSA D13-4-7 / D13-11-6 Mandatory Software Royalty Inclusion
+    severity: critical
+    query_hint: "CBSA D13-4-7 D13-11-6 royalties licence fees software condition of sale value for duty"
+    deterministic_rule_ids:
+      - CBSA-D13-ROYALTY-INCLUSION
+    requires_llm_adjudication: false
+    when:
+      directions:
+        - import
+      require_contract: true
+
+  - obligation_id: CBSA-D13-ASSISTS-INCLUSION
+    authority: CBSA
+    title: CBSA D13-4-7 Assists & Tooling Valuation Inclusion
+    severity: high
+    query_hint: "CBSA D13-4-7 assists tools dies engineering free of charge value for duty"
+    deterministic_rule_ids:
+      - CBSA-D13-ASSISTS-INCLUSION
+    requires_llm_adjudication: false
+    when:
+      directions:
+        - import
+      require_contract: true

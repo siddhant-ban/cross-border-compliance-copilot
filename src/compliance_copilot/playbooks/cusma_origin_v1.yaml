@@ -1,0 +1,27 @@
+version: v1
+authority: CUSMA
+playbook_id: cusma_origin_v1
+title: CUSMA Rules of Origin & Certification Compliance
+obligations:
+  - obligation_id: CUSMA-ANNEX-5A
+    authority: CUSMA
+    title: CUSMA Annex 5-A Certification of Origin Minimum Data Elements
+    severity: high
+    query_hint: "CUSMA Chapter 5 Annex 5-A certification of origin nine minimum data elements signature"
+    deterministic_rule_ids:
+      - CUSMA-ANNEX-5A
+    requires_llm_adjudication: false
+    when:
+      cusma_claimed: true
+
+  - obligation_id: CUSMA-RVC-COMPLIANCE
+    authority: CUSMA
+    title: CUSMA Regional Value Content & 10% De Minimis Rule
+    severity: high
+    query_hint: "CUSMA Article 4.5 Regional Value Content transaction value 60 net cost 50 de minimis 10"
+    deterministic_rule_ids:
+      - CUSMA-RVC-COMPLIANCE
+    requires_llm_adjudication: false
+    when:
+      cusma_claimed: true
+      require_bom_or_hardware: true

@@ -1,0 +1,29 @@
+version: v1
+authority: GAC
+playbook_id: gac_export_controls_v1
+title: Global Affairs Canada Export Controls & Cryptography Playbook
+obligations:
+  - obligation_id: GAC-CRYPTO-THRESHOLD
+    authority: GAC
+    title: GAC ECL 5-2.A.2 Encryption Threshold & GEP-45 Eligibility
+    severity: critical
+    query_hint: "GAC Export Control List 5-2.A.2 cryptography 56 bits Note 3 mass market GEP-45 GEP-41 eligible countries"
+    deterministic_rule_ids:
+      - GAC-CRYPTO-THRESHOLD
+    requires_llm_adjudication: false
+    when:
+      directions:
+        - export
+
+  - obligation_id: GAC-ITEM-5400-US-ORIGIN
+    authority: GAC
+    title: GAC ECL Item 5400 US-Origin Goods Re-Export Control
+    severity: critical
+    query_hint: "GAC ECL Group 5 Item 5400 United States origin goods technology re-export permit"
+    deterministic_rule_ids:
+      - GAC-ITEM-5400-US-ORIGIN
+    requires_llm_adjudication: false
+    when:
+      directions:
+        - export
+      is_us_origin_item: true
