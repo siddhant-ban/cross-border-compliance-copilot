@@ -1,0 +1,9 @@
+Project Context: Sovereign Canadian Cross-Border Compliance Copilot
+Stack: Python 3.12 (>=3.12,<3.13), FastAPI, SQLAlchemy 2.0 (asyncio + asyncpg), Alembic, Qdrant-Client (native), Docling, offline HuggingFace tokenizers, Pydantic v2, structlog, OpenTelemetry
+Constraints:
+- Strictly typed Python: all source code must pass `mypy --strict src` and `ruff check src tests scripts`.
+- Zero LangChain dependencies (`langchain-text-splitters`, `langchain-*`) and zero OpenAI `tiktoken` anywhere in dependencies or source code.
+- Do not use LangChain for vector database connections; use native `qdrant_client.AsyncQdrantClient` directly.
+- Maintain a clean modular hexagonal architecture: domain models, ports (`ObjectStore`, `EmbeddingRerankPort`, `LlmPort`), adapters, persistence/job queue, ingestion, retrieval, audit, evals, and web/worker tiers.
+- Fail closed in `SOVEREIGN_MODE=enclave`: zero outbound SaaS calls (Cohere, `us.*`/`global.*`), offline HuggingFace/Transformers/Datasets flags enforced.
+- Strict deal-packet isolation: uploaded packets live in `ObjectStore` (`sessions/{session_id}/...`) and PostgreSQL only, never upserted into Qdrant.
