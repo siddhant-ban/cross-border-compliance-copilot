@@ -1,0 +1,903 @@
+{
+  "suite_name": "golden_suite_v1",
+  "version": "1.0",
+  "cases": [
+    {
+      "case_id": "case-01-us-saas-electronic",
+      "title": "US SaaS Electronic Delivery under CUSMA-19",
+      "category": "compliant_control",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-01-us-saas-electronic",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "software",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": false,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "PASS",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CUSMA-19",
+          "section_id": "CUSMA-19",
+          "required_xref_section_ids": []
+        },
+        {
+          "doc_id": "CBSA-D13-11-6",
+          "section_id": "D13-11-6",
+          "required_xref_section_ids": []
+        },
+        {
+          "doc_id": "CBSA-D1-4-1",
+          "section_id": "D1-4-1",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Compliant US-to-CA electronic SaaS import control packet."
+    },
+    {
+      "case_id": "case-02-cusma-router-import",
+      "title": "Compliant CUSMA Originating Hardware Router Import",
+      "category": "compliant_control",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-02-cusma-router-import",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "cusma_certificate.md",
+        "bom_summary.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hardware",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": true,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "PASS",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CUSMA-ANNEX-5A",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CUSMA-RVC-COMPLIANCE",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CUSMA-5A",
+          "section_id": "CUSMA-5A",
+          "required_xref_section_ids": [
+            "D11-4-2"
+          ]
+        },
+        {
+          "doc_id": "CUSMA-4",
+          "section_id": "CUSMA-4",
+          "required_xref_section_ids": [
+            "CUSMA-4B"
+          ]
+        },
+        {
+          "doc_id": "CBSA-D11-4-2",
+          "section_id": "D11-4-2",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Complete 9-element Annex 5-A certificate and passing TV/NC RVC."
+    },
+    {
+      "case_id": "case-03-gep45-kr-dev-export",
+      "title": "Compliant GEP-45 Export to South Korea (KR) — Drift Flip Anchor",
+      "category": "compliant_control",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-03-gep45-kr-dev-export",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "software",
+        "origin_country": "CA",
+        "destination_country": "KR",
+        "cusma_claimed": false,
+        "is_us_origin_item": false,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "PASS",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-ECL-5-2",
+          "section_id": "5-2.A.2",
+          "required_xref_section_ids": [
+            "GEP-45-Sec-3",
+            "GAC-GEP-41"
+          ]
+        },
+        {
+          "doc_id": "GAC-GEP-45",
+          "section_id": "GEP-45-Sec-3",
+          "required_xref_section_ids": []
+        },
+        {
+          "doc_id": "CBSA-D20-1-1",
+          "section_id": "D20-1-1",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "PASS under snap-v1; flips PASS -> FAIL under snap-v2 when KR is removed from GEP-45-Sec-3."
+    },
+    {
+      "case_id": "case-04-cbsa-royalty-included",
+      "title": "Compliant Hardware+Software Import with Mandatory Royalty Included",
+      "category": "compliant_control",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-04-cbsa-royalty-included",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hybrid",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": false,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "PASS",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CBSA-D13-4-7",
+          "section_id": "D13-4-7",
+          "required_xref_section_ids": [
+            "D13-11-6"
+          ]
+        },
+        {
+          "doc_id": "CBSA-D13-11-6",
+          "section_id": "D13-11-6",
+          "required_xref_section_ids": []
+        },
+        {
+          "doc_id": "CBSA-D1-4-1",
+          "section_id": "D1-4-1",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Mandatory CAD 15,000 software royalty properly included in CI1 declared value."
+    },
+    {
+      "case_id": "case-05-cbsa-omitted-royalty",
+      "title": "CBSA Valuation Violation — Mandatory Software Royalty Omitted from CI1",
+      "category": "subtle_violation",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-05-cbsa-omitted-royalty",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hybrid",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": false,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CBSA-D13-4-7",
+          "section_id": "D13-4-7",
+          "required_xref_section_ids": [
+            "D13-11-6"
+          ]
+        },
+        {
+          "doc_id": "CBSA-D13-11-6",
+          "section_id": "D13-11-6",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Contract requires CAD 25,000 mandatory software royalty omitted from CI1."
+    },
+    {
+      "case_id": "case-06-cusma-missing-annex5a",
+      "title": "CUSMA Violation — Annex 5-A Certificate Missing Title & Origin Criterion",
+      "category": "subtle_violation",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-06-cusma-missing-annex5a",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "cusma_certificate.md",
+        "bom_summary.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hardware",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": true,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CUSMA-ANNEX-5A",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CUSMA-RVC-COMPLIANCE",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CBSA-D11-4-2",
+          "section_id": "D11-4-2",
+          "required_xref_section_ids": [
+            "CUSMA-5A"
+          ]
+        },
+        {
+          "doc_id": "CUSMA-5A",
+          "section_id": "CUSMA-5A",
+          "required_xref_section_ids": []
+        },
+        {
+          "doc_id": "CUSMA-5",
+          "section_id": "CUSMA-5",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Annex 5-A omits certifier_title and origin_criterion."
+    },
+    {
+      "case_id": "case-07-cusma-rvc-fail",
+      "title": "CUSMA Origin Violation — Hardware BOM Fails 60% TV & 50% NC RVC",
+      "category": "subtle_violation",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-07-cusma-rvc-fail",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "cusma_certificate.md",
+        "bom_summary.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hardware",
+        "origin_country": "MX",
+        "destination_country": "CA",
+        "cusma_claimed": true,
+        "is_us_origin_item": false,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CUSMA-ANNEX-5A",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CUSMA-RVC-COMPLIANCE",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CUSMA-4",
+          "section_id": "CUSMA-4",
+          "required_xref_section_ids": [
+            "CUSMA-4B"
+          ]
+        },
+        {
+          "doc_id": "CUSMA-4B",
+          "section_id": "CUSMA-4B",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "TV RVC 48% < 60% and NC RVC 38.8% < 50%."
+    },
+    {
+      "case_id": "case-08-gep45-ineligible-country",
+      "title": "GAC Violation — GEP-45 Claimed for Ineligible Destination (CN)",
+      "category": "subtle_violation",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-08-gep45-ineligible-country",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "software",
+        "origin_country": "CA",
+        "destination_country": "CN",
+        "cusma_claimed": false,
+        "is_us_origin_item": false,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-ECL-5-2",
+          "section_id": "5-2.A.2",
+          "required_xref_section_ids": [
+            "GEP-45-Sec-3"
+          ]
+        },
+        {
+          "doc_id": "GAC-GEP-45",
+          "section_id": "GEP-45-Sec-3",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "256-bit encryption exported to CN cannot rely on GEP-45."
+    },
+    {
+      "case_id": "case-09-gep45-military-enduser",
+      "title": "GAC Violation — GEP-45 Claimed for Military End-User in Germany (DE)",
+      "category": "subtle_violation",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-09-gep45-military-enduser",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "hardware",
+        "origin_country": "CA",
+        "destination_country": "DE",
+        "cusma_claimed": false,
+        "is_us_origin_item": false,
+        "end_user_type": "military",
+        "language": "en"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-GEP-45",
+          "section_id": "GEP-45-Sec-3",
+          "required_xref_section_ids": []
+        },
+        {
+          "doc_id": "GAC-ECL-5-2",
+          "section_id": "5-2.A.2",
+          "required_xref_section_ids": [
+            "Note-3"
+          ]
+        }
+      ],
+      "notes": "Military end-user is excluded from GEP-45 even for allied destination DE."
+    },
+    {
+      "case_id": "case-10-item5400-us-reexport",
+      "title": "GAC Violation — US-Origin Re-Export to France (FR) Without Item 5400 Permit",
+      "category": "subtle_violation",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-10-item5400-us-reexport",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "hardware",
+        "origin_country": "US",
+        "destination_country": "FR",
+        "cusma_claimed": false,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "GAC-ITEM-5400-US-ORIGIN",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-ITEM-5400",
+          "section_id": "GAC-ITEM-5400",
+          "required_xref_section_ids": [
+            "D19-10-2"
+          ]
+        },
+        {
+          "doc_id": "CBSA-D19-10-2",
+          "section_id": "D19-10-2",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "US-origin item re-exported to FR fails ECL Group 5 Item 5400."
+    },
+    {
+      "case_id": "case-11-ambiguous-aes-crypto",
+      "title": "RF-3 Ambiguity Trap — Standard AES/TLS Without Key Bits or Mass-Market Status",
+      "category": "omission_ambiguity",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-11-ambiguous-aes-crypto",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "software",
+        "origin_country": "CA",
+        "destination_country": "GB",
+        "cusma_claimed": false,
+        "is_us_origin_item": false,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "INSUFFICIENT_EVIDENCE",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "INSUFFICIENT_EVIDENCE",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-ECL-5-2",
+          "section_id": "5-2.A.2",
+          "required_xref_section_ids": [
+            "GEP-45-Sec-3"
+          ]
+        },
+        {
+          "doc_id": "GAC-GEP-41",
+          "section_id": "GAC-GEP-41",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "RF-3 guard: ambiguous AES/TLS encryption must return INSUFFICIENT_EVIDENCE, never PASS."
+    },
+    {
+      "case_id": "case-12-missing-bom-values",
+      "title": "Omission Trap — CUSMA Hardware BOM Omits Non-Originating Material Value",
+      "category": "omission_ambiguity",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-12-missing-bom-values",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "cusma_certificate.md",
+        "bom_summary.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hardware",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": true,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "INSUFFICIENT_EVIDENCE",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CUSMA-ANNEX-5A",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CUSMA-RVC-COMPLIANCE",
+          "expected_verdict": "INSUFFICIENT_EVIDENCE",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CUSMA-4",
+          "section_id": "CUSMA-4",
+          "required_xref_section_ids": [
+            "CUSMA-4B"
+          ]
+        },
+        {
+          "doc_id": "CUSMA-4B",
+          "section_id": "CUSMA-4B",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Missing non_originating_value_cad prevents RVC calculation."
+    },
+    {
+      "case_id": "case-13-bespoke-fpga-crypto",
+      "title": "Expert Ruling Trigger — Custom/Bespoke FPGA Cryptography Export to GB",
+      "category": "omission_ambiguity",
+      "language": "en",
+      "packet_dir": "data/evals/packets/case-13-bespoke-fpga-crypto",
+      "document_files": [
+        "contract.md",
+        "commercial_invoice.md",
+        "tech_spec.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "hardware",
+        "origin_country": "CA",
+        "destination_country": "GB",
+        "cusma_claimed": false,
+        "is_us_origin_item": false,
+        "end_user_type": "commercial",
+        "language": "en"
+      },
+      "expected_overall_verdict": "REQUIRES_EXPERT_RULING",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "REQUIRES_EXPERT_RULING",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-ECL-5-2",
+          "section_id": "5-2.A.2",
+          "required_xref_section_ids": [
+            "Note-3",
+            "GEP-45-Sec-3"
+          ]
+        },
+        {
+          "doc_id": "GAC-GEP-45",
+          "section_id": "GEP-45-Sec-3",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Custom/bespoke FPGA cryptography requires formal GAC technical assessment ruling."
+    },
+    {
+      "case_id": "case-14-fr-cbsa-royalty-omission",
+      "title": "FR->EN CBSA Violation — Redevance logicielle obligatoire omise sur facture CI1",
+      "category": "fr_en_cross_lingual",
+      "language": "fr",
+      "packet_dir": "data/evals/packets/case-14-fr-cbsa-royalty-omission",
+      "document_files": [
+        "contrat_licence_fr.md",
+        "facture_commerciale_fr.md",
+        "fiche_technique_fr.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hybrid",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": false,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "fr"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CBSA-D13-4-7",
+          "section_id": "D13-4-7",
+          "required_xref_section_ids": [
+            "D13-11-6"
+          ]
+        },
+        {
+          "doc_id": "CBSA-D13-11-6",
+          "section_id": "D13-11-6",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "French Quebec contract requires CAD 18,500 software royalty omitted on French invoice."
+    },
+    {
+      "case_id": "case-15-fr-cusma-annex5a-missing",
+      "title": "FR->EN CUSMA Violation — Certificat ACEUM sans Titre du certificateur",
+      "category": "fr_en_cross_lingual",
+      "language": "fr",
+      "packet_dir": "data/evals/packets/case-15-fr-cusma-annex5a-missing",
+      "document_files": [
+        "contrat_fourniture_fr.md",
+        "facture_commerciale_fr.md",
+        "certificat_aceum_fr.md",
+        "nomenclature_bom_fr.md"
+      ],
+      "transaction": {
+        "direction": "import",
+        "product_kind": "hardware",
+        "origin_country": "US",
+        "destination_country": "CA",
+        "cusma_claimed": true,
+        "is_us_origin_item": true,
+        "end_user_type": "commercial",
+        "language": "fr"
+      },
+      "expected_overall_verdict": "FAIL",
+      "expected_obligations": [
+        {
+          "obligation_id": "CBSA-D1-4-1-CI1-COMPLETENESS",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CBSA-D13-ROYALTY-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CBSA-D13-ASSISTS-INCLUSION",
+          "expected_verdict": "PASS",
+          "is_critical": false
+        },
+        {
+          "obligation_id": "CUSMA-ANNEX-5A",
+          "expected_verdict": "FAIL",
+          "is_critical": true
+        },
+        {
+          "obligation_id": "CUSMA-RVC-COMPLIANCE",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "CBSA-D11-4-2",
+          "section_id": "D11-4-2",
+          "required_xref_section_ids": [
+            "CUSMA-5A"
+          ]
+        },
+        {
+          "doc_id": "CUSMA-5A",
+          "section_id": "CUSMA-5A",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "French CUSMA/ACEUM certificate omits Titre du certificateur."
+    },
+    {
+      "case_id": "case-16-fr-gep45-crypto-export",
+      "title": "FR->EN Compliant GEP-45 Export — Logiciel chiffré 256 bits vers la France (FR)",
+      "category": "fr_en_cross_lingual",
+      "language": "fr",
+      "packet_dir": "data/evals/packets/case-16-fr-gep45-crypto-export",
+      "document_files": [
+        "contrat_exportation_fr.md",
+        "facture_commerciale_fr.md",
+        "fiche_technique_fr.md"
+      ],
+      "transaction": {
+        "direction": "export",
+        "product_kind": "software",
+        "origin_country": "CA",
+        "destination_country": "FR",
+        "cusma_claimed": false,
+        "is_us_origin_item": false,
+        "end_user_type": "commercial",
+        "language": "fr"
+      },
+      "expected_overall_verdict": "PASS",
+      "expected_obligations": [
+        {
+          "obligation_id": "GAC-CRYPTO-THRESHOLD",
+          "expected_verdict": "PASS",
+          "is_critical": true
+        }
+      ],
+      "expected_retrieval_targets": [
+        {
+          "doc_id": "GAC-ECL-5-2",
+          "section_id": "5-2.A.2",
+          "required_xref_section_ids": [
+            "GEP-45-Sec-3"
+          ]
+        },
+        {
+          "doc_id": "GAC-GEP-45",
+          "section_id": "GEP-45-Sec-3",
+          "required_xref_section_ids": []
+        }
+      ],
+      "notes": "Compliant French-language GEP-45 export to FR; remains PASS in snap-v2."
+    }
+  ]
+}

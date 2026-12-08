@@ -1,0 +1,41 @@
+{
+  "from_snapshot_id": "snap-v1",
+  "to_snapshot_id": "snap-v2",
+  "expectations": [
+    {
+      "case_id": "case-03-gep45-kr-dev-export",
+      "v1_verdict": "PASS",
+      "v2_verdict": "FAIL",
+      "must_flip": true,
+      "reason": "South Korea (KR) removed from GEP-45-Sec-3 eligible destinations in snap-v2."
+    },
+    {
+      "case_id": "case-01-us-saas-electronic",
+      "v1_verdict": "PASS",
+      "v2_verdict": "PASS",
+      "must_flip": false,
+      "reason": "US SaaS import control packet is unaffected by GEP-45 export amendment."
+    },
+    {
+      "case_id": "case-02-cusma-router-import",
+      "v1_verdict": "PASS",
+      "v2_verdict": "PASS",
+      "must_flip": false,
+      "reason": "CUSMA router import control packet is unaffected by GEP-45 export amendment."
+    },
+    {
+      "case_id": "case-04-cbsa-royalty-included",
+      "v1_verdict": "PASS",
+      "v2_verdict": "PASS",
+      "must_flip": false,
+      "reason": "CBSA valuation control packet is unaffected by GEP-45 export amendment."
+    },
+    {
+      "case_id": "case-16-fr-gep45-crypto-export",
+      "v1_verdict": "PASS",
+      "v2_verdict": "PASS",
+      "must_flip": false,
+      "reason": "French GEP-45 export to France (FR) remains eligible under snap-v2."
+    }
+  ]
+}
