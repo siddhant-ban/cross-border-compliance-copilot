@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+
+{% block title %}Eval &amp; Drift Dashboard — Sovereign Compliance Copilot{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+    <div>
+      <h2 style="margin: 0 0 0.2rem;">Longitudinal Evaluation &amp; Drift Diff Dashboard</h2>
+      <p class="muted" style="margin: 0;">
+        3-layer sovereign eval ledger: Retrieval (L1), Zero False-Clearance Decisions (L2), Judge Calibration &amp; Drift (L3).
+      </p>
+    </div>
+    {% if gate_verdict %}
+      {% if gate_verdict.passed %}
+        <span class="badge badge-pass">REGRESSION GATE: PASSED</span>
+      {% else %}
+        <span class="badge badge-fail">REGRESSION GATE: FAILED</span>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% if gate_verdict and not gate_verdict.passed %}
+  <ul style="color: var(--fail-fg); margin-top: 0.65rem;">
+    {% for reason in gate_verdict.reasons %}
+    <li>{{ reason }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+
+{% if runs | length >= 2 %}
+<div class="card">
+  <h3 style="margin-top: 0;">Run-to-Run Metric Diff</h3>
+  <form method="get" action="/ui/evals" style="display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin-bottom: 1rem;">
+    <div>
+      <label for="run_a">Baseline (Run A)</label>
+      <select id="run_a" name="run_a">
+        {% for r in runs %}
+        <option value="{{ r.run_id }}" {% if diff and diff.run_a_id == r.run_id %}selected{% endif %}>
+          {{ r.run_id }} ({{ r.retrieval_profile.value }} / {{ r.corpus_snapshot_id }})
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="run_b">Candidate (Run B)</label>
+      <select id="run_b" name="run_b">
+        {% for r in runs %}
+        <option value="{{ r.run_id }}" {% if diff and diff.run_b_id == r.run_id %}selected{% endif %}>
+          {{ r.run_id }} ({{ r.retrieval_profile.value }} / {{ r.corpus_snapshot_id }})
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit">Compare Runs</button>
+  </form>
+
+  {% if diff %}
+  <div class="muted" style="margin-bottom: 0.75rem;">
+    Comparing <span class="mono">{{ diff.run_a_id }}</span> ({{ diff.metadata.profile_a }}, {{ diff.metadata.snapshot_a }}, {{ diff.metadata.llm_model_a }})
+    &rarr;
+    <span class="mono">{{ diff.run_b_id }}</span> ({{ diff.metadata.profile_b }}, {{ diff.metadata.snapshot_b }}, {{ diff.metadata.llm_model_b }})
+    {% if diff.metadata.profile_changed %}<span class="badge badge-requires_expert_ruling">Profile Changed</span>{% endif %}
+    {% if diff.metadata.snapshot_changed %}<span class="badge badge-insufficient_evidence">Snapshot Drift</span>{% endif %}
+    {% if diff.metadata.model_changed %}<span class="badge badge-neutral">Model Changed</span>{% endif %}
+  </div>
+
+  <div class="split-pane">
+    <div>
+      <h4>Layer 1 (Retrieval) Deltas</h4>
+      <table>
+        <thead><tr><th>Metric</th><th>Delta (B &minus; A)</th></tr></thead>
+        <tbody>
+          {% for k, v in diff.layer1_deltas.items() %}
+          <tr>
+            <td class="mono">{{ k }}</td>
+            <td class="{{ 'delta-pos' if v >= 0 else 'delta-neg' }}">{{ "%+.4f" | format(v) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h4>Layer 2 &amp; Layer 3 Deltas</h4>
+      <table>
+        <thead><tr><th>Metric</th><th>Delta (B &minus; A)</th></tr></thead>
+        <tbody>
+          {% for k, v in diff.layer2_deltas.items() %}
+          <tr>
+            <td class="mono">{{ k }}</td>
+            {% set good = (v <= 0) if k == "false_clearance_rate" else (v >= 0) %}
+            <td class="{{ 'delta-pos' if good else 'delta-neg' }}">{{ "%+.4f" | format(v) }}</td>
+          </tr>
+          {% endfor %}
+          {% if diff.layer3_deltas %}
+            {% for k, v in diff.layer3_deltas.items() %}
+            <tr>
+              <td class="mono">layer3.{{ k }}</td>
+              <td class="{{ 'delta-pos' if v >= 0 else 'delta-neg' }}">{{ "%+.4f" | format(v) }}</td>
+            </tr>
+            {% endfor %}
+          {% endif %}
+          {% if diff.drift_flip_accuracy_delta is not none %}
+          <tr>
+            <td class="mono">drift_flip_accuracy</td>
+            <td>{{ "%+.4f" | format(diff.drift_flip_accuracy_delta) }}</td>
+          </tr>
+          {% endif %}
+          {% if diff.latency_p95_total_ms_delta is not none %}
+          <tr>
+            <td class="mono">latency_p95_total_ms</td>
+            <td>{{ "%+.2f" | format(diff.latency_p95_total_ms_delta) }} ms</td>
+          </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h3 style="margin-top: 0;">Eval Runs Ledger ({{ runs | length }})</h3>
+  {% if runs %}
+  <div style="overflow-x: auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>Profile</th>
+          <th>Snapshot</th>
+          <th>LLM Model</th>
+          <th>Recall@5 / 10</th>
+          <th>Xref Cov</th>
+          <th>False Clearance</th>
+          <th>Crit Recall</th>
+          <th>Macro F1</th>
+          <th>Kappa (&kappa;)</th>
+          <th>Drift Acc</th>
+          <th>p95 Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in runs %}
+        <tr>
+          <td class="mono"><strong>{{ r.run_id }}</strong></td>
+          <td><span class="badge badge-neutral">{{ r.retrieval_profile.value }}</span></td>
+          <td class="mono">{{ r.corpus_snapshot_id }}</td>
+          <td class="mono">{{ r.llm_model }}</td>
+          <td>{{ "%.2f" | format(r.layer1.recall_at_5) }} / {{ "%.2f" | format(r.layer1.recall_at_10) }}</td>
+          <td>{{ "%.2f" | format(r.layer1.xref_completeness) }}</td>
+          <td>
+            <span class="badge {{ 'badge-pass' if r.layer2.false_clearance_rate == 0 else 'badge-fail' }}">
+              {{ "%.2f" | format(r.layer2.false_clearance_rate) }}
+            </span>
+          </td>
+          <td>{{ "%.2f" | format(r.layer2.critical_violation_recall) }}</td>
+          <td>{{ "%.2f" | format(r.layer2.verdict_macro_f1) }}</td>
+          <td>{{ "%.2f" | format(r.layer3.judge_calibration_kappa) if r.layer3 else "N/A" }}</td>
+          <td>{{ "%.2f" | format(r.drift_flip_accuracy) if r.drift_flip_accuracy is not none else "N/A" }}</td>
+          <td>
+            {% set tot = r.stage_latencies_summary.get("total_ms", {}) %}
+            {{ "%.1f ms" | format(tot.get("p95_ms", 0.0)) }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No evaluation runs persisted yet. Run <span class="mono">compliance-cli eval run --include-drift</span>.</p>
+  {% endif %}
+</div>
+
+{% if case_results %}
+<div class="card">
+  <h3 style="margin-top: 0;">Candidate Run Per-Case Breakdown (<span class="mono">{{ candidate_run_id }}</span>)</h3>
+  <div style="overflow-x: auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Case ID</th>
+          <th>Lang</th>
+          <th>Expected</th>
+          <th>Predicted</th>
+          <th>False Clearance</th>
+          <th>Recall@5</th>
+          <th>Recall@10</th>
+          <th>Xref Cov</th>
+          <th>Cit Verified</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in case_results %}
+        <tr>
+          <td class="mono">{{ c.case_id }}</td>
+          <td>{{ c.language }}</td>
+          <td><span class="badge badge-{{ c.expected_verdict | lower }}">{{ c.expected_verdict }}</span></td>
+          <td><span class="badge badge-{{ c.predicted_verdict | lower }}">{{ c.predicted_verdict }}</span></td>
+          <td>
+            {% if c.false_clearance %}
+              <span class="badge badge-fail">YES</span>
+            {% else %}
+              <span class="badge badge-pass">NO</span>
+            {% endif %}
+          </td>
+          <td>{{ "%.2f" | format(c.retrieval_recall_at_5) }}</td>
+          <td>{{ "%.2f" | format(c.retrieval_recall_at_10) }}</td>
+          <td>{{ "%.2f" | format(c.xref_completeness) }}</td>
+          <td>{{ "%.2f" | format(c.citation_verified_rate) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

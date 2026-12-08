@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+
+{% block title %}Audit Workbench — Sovereign Compliance Copilot{% endblock %}
+
+{% macro render_qa_turn(turn) %}
+<div class="card" style="background: var(--surface-alt); margin-top: 0.75rem;">
+  <div style="font-weight: 700; margin-bottom: 0.35rem;">Q: {{ turn.question }}</div>
+  <div style="white-space: pre-wrap; margin-bottom: 0.5rem;">{{ turn.answer }}</div>
+  {% if turn.tool_steps %}
+  <div class="muted" style="margin-bottom: 0.4rem;">
+    Tool steps ({{ turn.tool_steps | length }}/3):
+    {% for step in turn.tool_steps %}
+      <span class="mono">[{{ step.step_number }}: {{ step.tool_name }}]</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if turn.citations %}
+  <div>
+    <strong style="font-size: 0.82rem;">Verified Regulatory Citations:</strong>
+    {% for cit in turn.citations %}
+    <details class="citation-box">
+      <summary>
+        {{ cit.authority.value if cit.authority else "REG" }} &bull;
+        <span class="mono">{{ cit.doc_id }}</span> &bull;
+        <span class="mono">{{ cit.section_id }}</span>
+        {% if cit.page_start %}(p.{{ cit.page_start }}){% endif %}
+        {% if cit.verified %}<span class="badge badge-pass">VERIFIED</span>{% endif %}
+      </summary>
+      <blockquote class="verbatim-quote">{{ cit.verbatim_quote }}</blockquote>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro render_session_status(detail, disclaimer_text) %}
+{% set is_active_job = detail.status in ["created", "queued", "running"] %}
+<div id="session-status-panel"
+     {% if is_active_job %}
+     hx-get="/ui/sessions/{{ detail.session_id }}/status"
+     hx-trigger="every 1.5s"
+     hx-swap="outerHTML"
+     {% endif %}>
+  <div class="card">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+      <div>
+        <h2 style="margin: 0 0 0.25rem;">{{ detail.title }}</h2>
+        <div class="muted">
+          Session <span class="mono">{{ detail.session_id }}</span> &bull;
+          Status: <span class="badge badge-neutral">{{ detail.status }}</span> &bull;
+          Profile: <span class="mono">{{ detail.retrieval_profile.value }}</span> &bull;
+          Snapshot: <span class="mono">{{ detail.corpus_snapshot_id or "auto" }}</span>
+        </div>
+      </div>
+      <div style="display: flex; gap: 0.65rem; align-items: center;">
+        {% if detail.latest_report %}
+          {% set ov = detail.latest_report.overall_verdict.value %}
+          <span class="badge badge-{{ ov | lower }}">{{ ov }}</span>
+        {% endif %}
+        <button type="button"
+                class="btn btn-danger"
+                hx-delete="/api/v1/sessions/{{ detail.session_id }}"
+                hx-target="#session-workspace"
+                hx-swap="innerHTML"
+                hx-confirm="Hard-delete this isolated deal packet from ObjectStore and PostgreSQL?">
+          Purge Session
+        </button>
+      </div>
+    </div>
+
+    {% if is_active_job %}
+    <p class="muted" style="margin-top: 0.75rem;">
+      Audit job is <strong>{{ detail.status }}</strong>. Polling worker status automatically...
+    </p>
+    {% elif detail.status == "failed" %}
+    <p style="color: var(--fail-fg); font-weight: 600; margin-top: 0.75rem;">
+      Audit job failed. Check worker logs for details.
+    </p>
+    {% endif %}
+  </div>
+
+  {% if detail.latest_report %}
+  <div class="split-pane">
+    <div class="card">
+      <h3 style="margin-top: 0;">Deal Packet Facts &amp; Documents</h3>
+      <table>
+        <tbody>
+          <tr><th>Direction</th><td>{{ detail.transaction.direction }}</td></tr>
+          <tr><th>Product Kind</th><td>{{ detail.transaction.product_kind }}</td></tr>
+          <tr><th>Route</th><td>{{ detail.transaction.origin_country }} &rarr; {{ detail.transaction.destination_country }}</td></tr>
+          <tr><th>CUSMA Claimed</th><td>{{ "Yes" if detail.transaction.cusma_claimed else "No" }}</td></tr>
+          <tr><th>US-Origin Item</th><td>{{ "Yes" if detail.transaction.is_us_origin_item else "No" }}</td></tr>
+          <tr><th>End-User Type</th><td>{{ detail.transaction.end_user_type }}</td></tr>
+          <tr><th>Language</th><td>{{ detail.transaction.language }}</td></tr>
+          <tr><th>LLM Model</th><td class="mono">{{ detail.latest_report.llm_model }}</td></tr>
+          <tr><th>Total Latency</th><td>{{ "%.1f" | format(detail.latest_report.latencies.total_ms) }} ms</td></tr>
+        </tbody>
+      </table>
+
+      <h4 style="margin-bottom: 0.4rem;">Isolated Packet Files ({{ detail.documents | length }})</h4>
+      {% if detail.documents %}
+      <ul>
+        {% for doc in detail.documents %}
+        <li>
+          <strong>{{ doc.filename }}</strong>
+          <span class="badge badge-neutral">{{ doc.document_role.value }}</span>
+          <div class="mono muted">{{ doc.object_key }} ({{ doc.size_bytes }} B)</div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">No files attached.</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <div class="card">
+        <h3 style="margin-top: 0;">Regulatory Findings &amp; Verbatim Citations ({{ detail.latest_report.findings | length }})</h3>
+        {% if not detail.latest_report.findings %}
+        <p class="muted">No rule findings emitted.</p>
+        {% endif %}
+        {% for finding in detail.latest_report.findings %}
+        <div class="card" style="background: var(--surface-alt); margin-bottom: 0.85rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <div>
+              <span class="badge badge-neutral">{{ finding.authority.value }}</span>
+              <strong>{{ finding.rule_title }}</strong>
+              <span class="mono muted">({{ finding.obligation_id }})</span>
+            </div>
+            <span class="badge badge-{{ finding.verdict.value | lower }}">{{ finding.verdict.value }}</span>
+          </div>
+          <p style="margin: 0.5rem 0;">{{ finding.rationale }}</p>
+          {% if finding.downgrade_reason %}
+          <p class="muted" style="color: var(--insuff-fg);">
+            <strong>Downgrade Guard:</strong> {{ finding.downgrade_reason }}
+          </p>
+          {% endif %}
+          {% if finding.remediation %}
+          <p style="margin: 0.35rem 0; font-size: 0.88rem;">
+            <strong>Remediation:</strong> {{ finding.remediation }}
+          </p>
+          {% endif %}
+          {% if finding.citations %}
+            {% for cit in finding.citations %}
+            <details class="citation-box">
+              <summary>
+                Citation: <span class="mono">{{ cit.doc_id }}</span> &bull;
+                <span class="mono">{{ cit.section_id }}</span>
+                {% if cit.page_start %}(p.{{ cit.page_start }}){% endif %}
+                {% if cit.verified %}<span class="badge badge-pass">VERIFIED</span>{% endif %}
+              </summary>
+              <blockquote class="verbatim-quote">{{ cit.verbatim_quote }}</blockquote>
+            </details>
+            {% endfor %}
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top: 0;">Scoped Follow-Up Q&amp;A</h3>
+        <form hx-post="/api/v1/sessions/{{ detail.session_id }}/qa"
+              hx-target="#qa-history"
+              hx-swap="beforeend">
+          <div class="form-group">
+            <label for="qa-question">Ask a packet-scoped regulatory question (max 3 tool steps)</label>
+            <div style="display: flex; gap: 0.5rem;">
+              <input id="qa-question" type="text" name="question" required
+                     placeholder="e.g., Why did software royalty trigger a CBSA valuation failure?" />
+              <button type="submit">Ask</button>
+            </div>
+          </div>
+        </form>
+        <div id="qa-history">
+          {% for turn in detail.qa_turns %}
+            {{ render_qa_turn(turn) }}
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="upl-banner" style="border-radius: 8px; margin-top: 0.75rem;">
+    {{ disclaimer_text }}
+  </div>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div class="grid-2">
+  <div>
+    <div class="card">
+      <h2 style="margin-top: 0;">Submit Deal Packet</h2>
+      <p class="muted">
+        Files are isolated under <span class="mono">sessions/{id}/</span> in ObjectStore and never indexed into Qdrant.
+      </p>
+      <form hx-post="/api/v1/sessions"
+            hx-target="#session-workspace"
+            hx-swap="innerHTML"
+            enctype="multipart/form-data">
+        <div class="form-group">
+          <label for="title">Packet Title</label>
+          <input id="title" type="text" name="title" value="Cross-Border Deal Packet" required />
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="direction">Direction</label>
+            <select id="direction" name="direction">
+              <option value="import">Import (into CA)</option>
+              <option value="export">Export (from CA)</option>
+            </select>
+          </div>
+          <div>
+            <label for="product_kind">Product Kind</label>
+            <select id="product_kind" name="product_kind">
+              <option value="hybrid">Hybrid (HW + SW)</option>
+              <option value="hardware">Hardware</option>
+              <option value="software">Software</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="origin_country">Origin Country (ISO-2)</label>
+            <input id="origin_country" type="text" name="origin_country" value="US" maxlength="2" />
+          </div>
+          <div>
+            <label for="destination_country">Destination (ISO-2)</label>
+            <input id="destination_country" type="text" name="destination_country" value="CA" maxlength="2" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="end_user_type">End-User Type</label>
+            <select id="end_user_type" name="end_user_type">
+              <option value="commercial">Commercial</option>
+              <option value="consumer">Consumer</option>
+              <option value="government">Government</option>
+              <option value="military">Military</option>
+              <option value="unknown">Unknown</option>
+            </select>
+          </div>
+          <div>
+            <label for="language">Language</label>
+            <select id="language" name="language">
+              <option value="en">English (en)</option>
+              <option value="fr">Fran&ccedil;ais (fr)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div>
+            <label for="retrieval_profile">Retrieval Profile</label>
+            <select id="retrieval_profile" name="retrieval_profile">
+              <option value="bge_m3">BGE-M3 (Enclave GPU)</option>
+              <option value="cohere_v3">Cohere v3 (dev_hybrid)</option>
+            </select>
+          </div>
+          <div>
+            <label for="corpus_snapshot_id">Corpus Snapshot</label>
+            <input id="corpus_snapshot_id" type="text" name="corpus_snapshot_id" value="{{ default_snapshot_id }}" />
+          </div>
+        </div>
+        <div class="checkbox-row">
+          <label><input type="checkbox" name="cusma_claimed" value="true" /> CUSMA Claimed</label>
+          <label><input type="checkbox" name="is_us_origin_item" value="true" /> US-Origin Item (5400)</label>
+        </div>
+        <div class="form-group">
+          <label for="files">Packet Files (PDF, DOCX, HTML, MD, TXT)</label>
+          <input id="files" type="file" name="files" multiple required />
+        </div>
+        <button type="submit" style="width: 100%;">Queue Isolated Audit</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top: 0;">Recent Audit Sessions</h3>
+      {% if sessions %}
+      <table>
+        <thead>
+          <tr><th>Title</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          {% for sess in sessions %}
+          <tr>
+            <td>
+              <strong>{{ sess.title }}</strong>
+              <div class="mono muted">{{ sess.id[:12] }}...</div>
+            </td>
+            <td><span class="badge badge-neutral">{{ sess.status }}</span></td>
+            <td>
+              <button type="button"
+                      class="btn-secondary"
+                      hx-get="/ui/sessions/{{ sess.id }}/status"
+                      hx-target="#session-workspace"
+                      hx-swap="innerHTML">
+                Inspect
+              </button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="muted">No deal packets submitted yet.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="session-workspace">
+    {% if active_detail %}
+      {{ render_session_status(active_detail, disclaimer) }}
+    {% else %}
+    <div class="card">
+      <h2 style="margin-top: 0;">Compliance Screening Workbench</h2>
+      <p class="muted">
+        Upload a deal packet on the left or select an existing session to inspect 4-state verdicts,
+        clickable verbatim CBSA/CUSMA/GAC citations, and packet-scoped Q&amp;A.
+      </p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

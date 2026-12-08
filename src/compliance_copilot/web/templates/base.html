@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Sovereign Cross-Border Compliance Copilot{% endblock %}</title>
+  <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #d8e0ea;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #0f4c81;
+      --primary-hover: #0a3760;
+      --pass-bg: #dcfce7;
+      --pass-fg: #166534;
+      --pass-bd: #86efac;
+      --fail-bg: #fee2e2;
+      --fail-fg: #991b1b;
+      --fail-bd: #fca5a5;
+      --insuff-bg: #fef3c7;
+      --insuff-fg: #92400e;
+      --insuff-bd: #fcd34d;
+      --expert-bg: #e0e7ff;
+      --expert-fg: #3730a3;
+      --expert-bd: #a5b4fc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .upl-banner {
+      background: #fffbeb;
+      border-bottom: 2px solid #f59e0b;
+      color: #78350f;
+      padding: 0.6rem 1.5rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+      text-align: center;
+    }
+    header.topbar {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 0.85rem 1.5rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: 0.01em;
+    }
+    .brand small {
+      color: #94a3b8;
+      font-weight: 500;
+      margin-left: 0.5rem;
+    }
+    nav a {
+      color: #cbd5e1;
+      text-decoration: none;
+      margin-left: 1.25rem;
+      font-weight: 600;
+      font-size: 0.92rem;
+      padding: 0.35rem 0.65rem;
+      border-radius: 6px;
+    }
+    nav a:hover, nav a.active {
+      color: #ffffff;
+      background: #1e293b;
+    }
+    main.container {
+      max-width: 1380px;
+      margin: 1.5rem auto;
+      padding: 0 1.25rem 3rem;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.15rem 1.25rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      margin-bottom: 1rem;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 1.25rem;
+      align-items: start;
+    }
+    .split-pane {
+      display: grid;
+      grid-template-columns: 1fr 1.45fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .grid-2, .split-pane { grid-template-columns: 1fr; }
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      border: 1px solid transparent;
+    }
+    .badge-pass { background: var(--pass-bg); color: var(--pass-fg); border-color: var(--pass-bd); }
+    .badge-fail { background: var(--fail-bg); color: var(--fail-fg); border-color: var(--fail-bd); }
+    .badge-insufficient_evidence { background: var(--insuff-bg); color: var(--insuff-fg); border-color: var(--insuff-bd); }
+    .badge-requires_expert_ruling { background: var(--expert-bg); color: var(--expert-fg); border-color: var(--expert-bd); }
+    .badge-neutral { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
+    label {
+      display: block;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 0.25rem;
+    }
+    input[type="text"], input[type="file"], select, textarea {
+      width: 100%;
+      padding: 0.48rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.9rem;
+      background: #fff;
+      color: var(--text);
+    }
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.65rem;
+      margin-bottom: 0.7rem;
+    }
+    .form-group { margin-bottom: 0.7rem; }
+    .checkbox-row {
+      display: flex;
+      gap: 1rem;
+      align-items: center;
+      margin: 0.5rem 0 0.85rem;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .checkbox-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      margin: 0;
+      color: var(--text);
+    }
+    .checkbox-row input[type="checkbox"] { width: auto; }
+    button, .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.52rem 0.95rem;
+      border: none;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--primary);
+      color: #fff;
+      text-decoration: none;
+    }
+    button:hover, .btn:hover { background: var(--primary-hover); }
+    .btn-danger { background: #b91c1c; }
+    .btn-danger:hover { background: #991b1b; }
+    .btn-secondary { background: #e2e8f0; color: #1e293b; }
+    .btn-secondary:hover { background: #cbd5e1; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+    th, td {
+      padding: 0.55rem 0.65rem;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-alt);
+      font-weight: 700;
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    blockquote.verbatim-quote {
+      margin: 0.4rem 0 0;
+      padding: 0.55rem 0.75rem;
+      background: #f1f5f9;
+      border-left: 3px solid var(--primary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      white-space: pre-wrap;
+    }
+    details.citation-box {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.65rem;
+      margin-top: 0.45rem;
+      background: var(--surface-alt);
+    }
+    details.citation-box summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.84rem;
+    }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.82rem; }
+    .delta-pos { color: #166534; font-weight: 700; }
+    .delta-neg { color: #991b1b; font-weight: 700; }
+    footer.site-footer {
+      text-align: center;
+      padding: 1rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+  </style>
+</head>
+<body>
+  <div class="upl-banner" role="alert">
+    {{ disclaimer }}
+  </div>
+  <header class="topbar">
+    <div class="brand">
+      Sovereign Cross-Border Compliance Copilot
+      <small>CBSA &bull; CUSMA &bull; GAC</small>
+    </div>
+    <nav>
+      <a href="/">Audit Workbench</a>
+      <a href="/ui/evals">Eval &amp; Drift Dashboard</a>
+      <a href="/readyz" target="_blank">Readiness</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    {{ disclaimer }}
+  </footer>
+</body>
+</html>
