@@ -1,0 +1,119 @@
+documents:
+  - doc_id: CBSA-D1-4-1
+    authority: CBSA
+    title: "CBSA Memorandum D1-4-1: CBSA Invoice Requirements (CI1)"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d1/d1-4-1-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d1_4_1.md"
+    version_tag: "v1"
+
+  - doc_id: CBSA-D11-4-2
+    authority: CBSA
+    title: "CBSA Memorandum D11-4-2: Proof of Origin of Imported Goods"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d11/d11-4-2-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d11_4_2.md"
+    version_tag: "v1"
+
+  - doc_id: CBSA-D11-4-34
+    authority: CBSA
+    title: "CBSA Memorandum D11-4-34: Importer Advance Rulings"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d11/d11-4-34-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d11_4_34.md"
+    version_tag: "v1"
+
+  - doc_id: CBSA-D13-4-7
+    authority: CBSA
+    title: "CBSA Memorandum D13-4-7: Adjustments to the Price Paid or Payable (Customs Act s. 48(5))"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d13/d13-4-7-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d13_4_7.md"
+    version_tag: "v1"
+
+  - doc_id: CBSA-D13-11-6
+    authority: CBSA
+    title: "CBSA Memorandum D13-11-6: Determining Value for Duty of Imported Software and Carrier Media"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d13/d13-11-6-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d13_11_6.md"
+    version_tag: "v1"
+
+  - doc_id: CBSA-D19-10-2
+    authority: CBSA
+    title: "CBSA Memorandum D19-10-2: Administration of the Export and Import Permits Act"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d19/d19-10-2-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d19_10_2.md"
+    version_tag: "v1"
+
+  - doc_id: CBSA-D20-1-1
+    authority: CBSA
+    title: "CBSA Memorandum D20-1-1: Export Reporting (CERS)"
+    source_url: "https://www.cbsa-asfc.gc.ca/publications/dm-md/d20/d20-1-1-eng.html"
+    seed_path: "data/corpus_seed/cbsa_d20_1_1.md"
+    version_tag: "v1"
+
+  - doc_id: CUSMA-4
+    authority: CUSMA
+    title: "CUSMA Chapter 4: Rules of Origin"
+    source_url: "https://www.international.gc.ca/trade-commerce/trade-agreements-accords-commerciaux/agr-acc/cusma-aceum/text-texte/04.aspx?lang=eng"
+    seed_path: "data/corpus_seed/cusma_4.md"
+    version_tag: "v1"
+
+  - doc_id: CUSMA-4B
+    authority: CUSMA
+    title: "CUSMA Annex 4-B: Product-Specific Rules of Origin"
+    source_url: "https://www.international.gc.ca/trade-commerce/trade-agreements-accords-commerciaux/agr-acc/cusma-aceum/text-texte/04-annex-b.aspx?lang=eng"
+    seed_path: "data/corpus_seed/cusma_4b.md"
+    version_tag: "v1"
+
+  - doc_id: CUSMA-5
+    authority: CUSMA
+    title: "CUSMA Chapter 5: Origin Procedures"
+    source_url: "https://www.international.gc.ca/trade-commerce/trade-agreements-accords-commerciaux/agr-acc/cusma-aceum/text-texte/05.aspx?lang=eng"
+    seed_path: "data/corpus_seed/cusma_5.md"
+    version_tag: "v1"
+
+  - doc_id: CUSMA-5A
+    authority: CUSMA
+    title: "CUSMA Annex 5-A: Minimum Data Elements for Certification of Origin"
+    source_url: "https://www.international.gc.ca/trade-commerce/trade-agreements-accords-commerciaux/agr-acc/cusma-aceum/text-texte/05.aspx?lang=eng#annex5a"
+    seed_path: "data/corpus_seed/cusma_5a.md"
+    version_tag: "v1"
+
+  - doc_id: CUSMA-19
+    authority: CUSMA
+    title: "CUSMA Chapter 19: Digital Trade"
+    source_url: "https://www.international.gc.ca/trade-commerce/trade-agreements-accords-commerciaux/agr-acc/cusma-aceum/text-texte/19.aspx?lang=eng"
+    seed_path: "data/corpus_seed/cusma_19.md"
+    version_tag: "v1"
+
+  - doc_id: GAC-ECH
+    authority: GAC
+    title: "Global Affairs Canada: Export Controls Handbook"
+    source_url: "https://www.international.gc.ca/controls-controles/about-a_propos/expor/handbook-manuel.aspx?lang=eng"
+    seed_path: "data/corpus_seed/gac_ech.md"
+    version_tag: "v1"
+
+  - doc_id: GAC-ECL-5-2
+    authority: GAC
+    title: "Canada Export Control List: Group 5 Category 5 Part 2 (Information Security)"
+    source_url: "https://www.international.gc.ca/controls-controles/export-exportation/ecl-lec/index.aspx?lang=eng"
+    seed_path: "data/corpus_seed/gac_ecl_5_2.md"
+    version_tag: "v1"
+
+  - doc_id: GAC-ITEM-5400
+    authority: GAC
+    title: "Canada Export Control List: Group 5 Item 5400 (Goods and Technology of U.S. Origin)"
+    source_url: "https://laws-lois.justice.gc.ca/eng/regulations/SOR-89-202/"
+    seed_path: "data/corpus_seed/gac_item_5400.md"
+    version_tag: "v1"
+
+  - doc_id: GAC-GEP-41
+    authority: GAC
+    title: "General Export Permit No. 41 — Dual-Use Goods and Technology to Certain Destinations"
+    source_url: "https://laws-lois.justice.gc.ca/eng/regulations/SOR-2015-200/"
+    seed_path: "data/corpus_seed/gac_gep_41.md"
+    version_tag: "v1"
+
+  - doc_id: GAC-GEP-45
+    authority: GAC
+    title: "General Export Permit No. 45 — Cryptography for the Development or Production of a Product"
+    source_url: "https://laws-lois.justice.gc.ca/eng/regulations/SOR-2012-102/"
+    seed_path: "data/corpus_seed/gac_gep_45.md"
+    version_tag: "v1"
