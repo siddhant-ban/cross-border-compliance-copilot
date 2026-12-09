@@ -82,7 +82,7 @@ def _resolve_retrieval_port(
 ) -> EmbeddingRerankPort:
     if profile == RetrievalProfile.COHERE_V3:
         return CohereRetrievalAdapter(settings)
-    return HttpBgeM3Adapter(base_url=settings.model_service_url)
+    return HttpBgeM3Adapter(base_url=settings.model_service_url, settings=settings)
 
 
 async def _build_runtime(

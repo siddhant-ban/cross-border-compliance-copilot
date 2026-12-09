@@ -377,6 +377,69 @@ class TestGacExportControls:
             == VerdictStatus.INSUFFICIENT_EVIDENCE
         )
 
+    def test_rf3_extractor_32bit_arm_with_label_and_contradiction_bypasses(self) -> None:
+        extractor = PacketExtractor()
+        tx_de = TransactionProfile(
+            direction="export",
+            product_kind="hybrid",
+            origin_country="CA",
+            destination_country="DE",
+            end_user_type="commercial",
+        )
+        tx_cn = TransactionProfile(
+            direction="export",
+            product_kind="hybrid",
+            origin_country="CA",
+            destination_country="CN",
+            end_user_type="commercial",
+        )
+
+        # Gate 1 Reproducer: "Encryption: 32-bit ARM..." must NOT extract 32 or false-clear
+        pkt_arm = extractor.extract(
+            session_id="rf3-arm-label",
+            documents=[
+                (
+                    DocumentRole.TECH_SPEC,
+                    "Encryption: 32-bit ARM microcontroller with AES encryption.\n"
+                    "Mass-Market Retail: true",
+                )
+            ],
+            tx=tx_de,
+        )
+        assert pkt_arm.tech_spec is not None
+        assert pkt_arm.tech_spec.uses_encryption is True
+        assert pkt_arm.tech_spec.symmetric_key_bits is None
+        res_arm = check_gac_export_controls(tx_de, pkt_arm.tech_spec)
+        assert (
+            next(r for r in res_arm if r.rule_id == "GAC-CRYPTO-THRESHOLD").verdict
+            == VerdictStatus.INSUFFICIENT_EVIDENCE
+        )
+
+        # Contradiction bypasses -> positive AES-256 evidence must win and FAIL to CN
+        contradiction_specs = [
+            "Legacy encryption used: no\nPrimary module: AES-256 encryption\n"
+            "is_mass_market_retail: true",
+            "Hardware uses encryption: false\nSoftware payload uses AES-256 encryption\n"
+            "is_mass_market_retail: true",
+            "Legacy key length: 40\nPrimary mode: AES-256\nis_mass_market_retail: true",
+            "uses_encryption: false\nTransport layer uses AES-256 encryption.\n"
+            "is_mass_market_retail: true",
+        ]
+        for idx, spec_text in enumerate(contradiction_specs):
+            pkt = extractor.extract(
+                session_id=f"rf3-contra-{idx}",
+                documents=[(DocumentRole.TECH_SPEC, spec_text)],
+                tx=tx_cn,
+            )
+            assert pkt.tech_spec is not None
+            assert pkt.tech_spec.uses_encryption is True, spec_text
+            assert pkt.tech_spec.symmetric_key_bits == 256, spec_text
+            res = check_gac_export_controls(tx_cn, pkt.tech_spec)
+            assert (
+                next(r for r in res if r.rule_id == "GAC-CRYPTO-THRESHOLD").verdict
+                == VerdictStatus.FAIL
+            ), spec_text
+
     def test_bespoke_crypto_requires_expert_ruling(self) -> None:
         tx = TransactionProfile(
             direction="export",

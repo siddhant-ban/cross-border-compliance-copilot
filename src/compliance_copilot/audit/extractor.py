@@ -27,14 +27,24 @@ _JSON_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 _KV_LINE_RE = re.compile(r"^\s*(?:[-*•]\s*)?([^:\n]{2,80}?)\s*:\s*(.+?)\s*$")
 _TABLE_ROW_RE = re.compile(r"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$")
 _INCOTERM_RE = re.compile(r"\b(EXW|FCA|CPT|CIP|DAP|DPU|DDP|FAS|FOB|CFR|CIF)\b")
+_HARDWARE_OS_NOUN_RE = (
+    r"(?!\s*(?:arm|mcu|cpu|microcontroller|processor|architecture|os|linux|windows|bus|"
+    r"system|register|platform|chip|core|kernel|compiler|word)\b)"
+)
 _EXPLICIT_KEY_BITS_RE = re.compile(
     r"\b(?:"
     r"aes[- ]?(56|128|192|256)\b"
-    r"|(?:key(?:\s+length|\s+size)?|symmetric(?:\s+key)?|cipher|encrypt\w*|crypto\w*"
-    r"|cl[ée](?:\s+sym[ée]trique)?|chiffre\w*)"
+    r"|(?:key(?:\s+length|\s+size)?|symmetric(?:\s+key)?|cipher|crypto(?:graphic)?(?:\s+key)?"
+    r"|cl[ée](?:\s+sym[ée]trique)?|(?:encrypt\w*|chiffre\w*)\s+(?:key|cl[ée]))"
     r"(?:\s*[:=]\s*|\s+(?:of|is|at|length|size|de|[àa])\s+|\s+)(\d{2,4})[- ]?(?:bit|bits)\b"
-    r"|(\d{2,4})[- ]?(?:bit|bits)(?:\s+(?:symmetric|secret|session|master|encryption|"
-    r"cryptographic|de|[àa]))?\s+"
+    + _HARDWARE_OS_NOUN_RE
+    + r"|(?:encrypt\w*|chiffre\w*)\s*[:=]\s*(\d{2,4})[- ]?(?:bit|bits)\b"
+    + _HARDWARE_OS_NOUN_RE
+    + r"(?=\s*(?:$|[.,;\r\n]|(?:aes|key|symmetric|cipher|encrypt\w*"
+    + r"|crypto\w*|cl[ée]|chiffre\w*)\b))"
+    r"|(\d{2,4})[- ]?(?:bit|bits)\b"
+    + _HARDWARE_OS_NOUN_RE
+    + r"(?:\s+(?:symmetric|secret|session|master|encryption|cryptographic|de|[àa]))?\s+"
     r"(?:key|symmetric|cipher|encrypt\w*|crypto\w*|aes|chacha20|3des|des|tls|ssl|"
     r"cl[ée]|chiffre\w*)\b"
     r")",
@@ -50,7 +60,8 @@ _NO_ENCRYPTION_RE = re.compile(
     re.IGNORECASE,
 )
 _NO_CRYPTO_PROSE_RE = re.compile(
-    r"\b(?:no|without|aucun(?:e)?|sans)\s+(?:encryption|cryptograph\w*|crypto\w*|chiffre\w*)"
+    r"\b(?:no|without|aucun(?:e)?|sans)\s+(?:module\s+(?:de\s+)?)?"
+    r"(?:encryption|cryptograph\w*|crypto\w*|chiffre\w*)"
     r"|\b(?:unencrypted|non\s+chiffr[ée])\b",
     re.IGNORECASE,
 )
@@ -285,11 +296,18 @@ _UNSAFE_SUBSTRING_WORDS_RE = re.compile(
 )
 
 
-def _lookup_entry(kv: dict[str, Any], aliases: Sequence[str]) -> tuple[bool, Any]:
+def _lookup_entry(
+    kv: dict[str, Any],
+    aliases: Sequence[str],
+    *,
+    allow_substring: bool = True,
+) -> tuple[bool, Any]:
     for alias in aliases:
         norm_alias = _norm_key(alias)
         if norm_alias in kv:
             return True, kv[norm_alias]
+    if not allow_substring:
+        return False, None
     for alias in aliases:
         norm_alias = _norm_key(alias)
         if len(norm_alias.split()) < 2:
@@ -303,18 +321,99 @@ def _lookup_entry(kv: dict[str, Any], aliases: Sequence[str]) -> tuple[bool, Any
     return False, None
 
 
-def _lookup(kv: dict[str, Any], aliases: Sequence[str]) -> Any:
-    _, val = _lookup_entry(kv, aliases)
+def _lookup(
+    kv: dict[str, Any],
+    aliases: Sequence[str],
+    *,
+    allow_substring: bool = True,
+) -> Any:
+    _, val = _lookup_entry(kv, aliases, allow_substring=allow_substring)
     return val
 
 
 def _extract_prose_key_bits(text: str) -> int | None:
     bits: list[int] = []
     for match in _EXPLICIT_KEY_BITS_RE.finditer(text):
-        val_str = match.group(1) or match.group(2) or match.group(3)
-        if val_str is not None:
-            bits.append(int(val_str))
+        for group_idx in range(1, 5):
+            val_str = match.group(group_idx)
+            if val_str is not None:
+                bits.append(int(val_str))
+                break
     return max(bits) if bits else None
+
+
+_CRYPTO_META_KEYS = frozenset(
+    {
+        "uses encryption",
+        "encryption used",
+        "utilise le chiffrement",
+        "chiffrement utilisé",
+        "chiffrement utilise",
+        "chiffrement",
+        "encryption",
+        "is custom bespoke crypto",
+        "custom/bespoke crypto",
+        "custom bespoke crypto",
+        "custom crypto",
+        "bespoke crypto",
+        "cryptographie sur mesure",
+        "chiffrement personnalisé",
+        "chiffrement personnalise",
+        "encryption description",
+        "description du chiffrement",
+        "eccn or ecl hint",
+        "eccn",
+        "ecl",
+        "ecl hint",
+        "classification",
+        "indice eccn ou lec",
+    }
+)
+
+
+def _positive_crypto_evidence_text(text: str) -> str:
+    """Return text with negative crypto phrases and non-positive KV key labels stripped."""
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            loaded = json.loads(stripped)
+            if isinstance(loaded, dict):
+                parts = [
+                    _NO_CRYPTO_PROSE_RE.sub(" ", str(v))
+                    for v in loaded.values()
+                    if v is not None and _parse_bool(v) is not False
+                ]
+                return "\n".join(parts)
+        except json.JSONDecodeError:
+            pass
+
+    evidence_lines: list[str] = []
+    for line in text.splitlines():
+        t_match = _TABLE_ROW_RE.match(line)
+        if t_match:
+            raw_k, raw_v = t_match.group(1), t_match.group(2)
+            clean_v = _NO_CRYPTO_PROSE_RE.sub(" ", raw_v)
+            nk = _norm_key(raw_k)
+            if nk in _CRYPTO_META_KEYS or _parse_bool(raw_v) is False:
+                evidence_lines.append(clean_v)
+            else:
+                evidence_lines.append(f"{raw_k} {clean_v}")
+            continue
+
+        kv_match = _KV_LINE_RE.match(line)
+        if kv_match:
+            raw_k, raw_v = kv_match.group(1), kv_match.group(2)
+            clean_v = _NO_CRYPTO_PROSE_RE.sub(" ", raw_v)
+            nk = _norm_key(raw_k)
+            if nk in _CRYPTO_META_KEYS or _parse_bool(raw_v) is False:
+                evidence_lines.append(clean_v)
+            else:
+                evidence_lines.append(f"{raw_k} {clean_v}")
+            continue
+
+        evidence_lines.append(_NO_CRYPTO_PROSE_RE.sub(" ", line))
+
+    return "\n".join(evidence_lines)
 
 
 def _extract_contract(text: str) -> ExtractedContract:
@@ -704,22 +803,22 @@ def _extract_tech_spec(text: str) -> ExtractedTechSpec:
             "chiffrement",
             "encryption",
         ],
+        allow_substring=False,
     )
     uses_enc_bool = _parse_bool(uses_enc_raw)
-    if uses_enc_bool is None:
-        positive_text = _NO_CRYPTO_PROSE_RE.sub(" ", text)
-        has_positive_enc = bool(
-            _ENCRYPTION_TERM_RE.search(positive_text)
-            or _EXPLICIT_KEY_BITS_RE.search(positive_text)
-        )
-        if has_positive_enc:
-            uses_enc = True
-        elif _NO_ENCRYPTION_RE.search(text):
-            uses_enc = False
-        else:
-            uses_enc = False
-    else:
+    positive_text = _positive_crypto_evidence_text(text)
+    has_positive_enc = bool(
+        _ENCRYPTION_TERM_RE.search(positive_text)
+        or _extract_prose_key_bits(positive_text) is not None
+    )
+    if has_positive_enc:
+        uses_enc = True
+    elif uses_enc_bool is not None:
         uses_enc = uses_enc_bool
+    elif _NO_ENCRYPTION_RE.search(text):
+        uses_enc = False
+    else:
+        uses_enc = False
 
     key_bits_found, key_bits_raw = _lookup_entry(
         kv,
@@ -736,12 +835,17 @@ def _extract_tech_spec(text: str) -> ExtractedTechSpec:
             "taille de clé",
             "taille de cle",
         ],
+        allow_substring=False,
     )
     key_bits = _parse_int(key_bits_raw)
     if key_bits is None and not key_bits_found:
         # Only inspect prose for explicit numeric crypto bit-length when no structured
         # key_length / symmetric_key_bits field was provided; plain "AES encryption" stays None.
         key_bits = _extract_prose_key_bits(text)
+    elif uses_enc and key_bits is not None:
+        prose_bits = _extract_prose_key_bits(text)
+        if prose_bits is not None and prose_bits > key_bits:
+            key_bits = prose_bits
 
     mass_market_raw = _lookup(
         kv,

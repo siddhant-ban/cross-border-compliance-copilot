@@ -140,7 +140,11 @@ def create_app(
         active_settings = settings or Settings()
         active_settings.enforce_sovereign_env()
         configure_logging(active_settings.log_level)
-        init_tracing("compliance-copilot-web", active_settings.otlp_endpoint)
+        init_tracing(
+            "compliance-copilot-web",
+            active_settings.otlp_endpoint,
+            sovereign_mode=active_settings.sovereign_mode,
+        )
 
         owned_engine: AsyncEngine | None = None
         if session_factory is not None:
@@ -177,7 +181,9 @@ def create_app(
         elif active_settings.default_retrieval_profile == RetrievalProfile.COHERE_V3:
             active_model_port = CohereRetrievalAdapter(active_settings)
         else:
-            active_model_port = HttpBgeM3Adapter(base_url=active_settings.model_service_url)
+            active_model_port = HttpBgeM3Adapter(
+                base_url=active_settings.model_service_url, settings=active_settings
+            )
 
         active_llm_port = (
             llm_port if llm_port is not None else await resolve_llm_port(active_settings)

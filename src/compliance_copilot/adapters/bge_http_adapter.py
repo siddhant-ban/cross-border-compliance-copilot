@@ -55,7 +55,7 @@ class HttpBgeM3Adapter:
         self,
         base_url: str = "http://localhost:8081",
         client: httpx.AsyncClient | None = None,
-        timeout_seconds: float = 60.0,
+        timeout_seconds: float = 180.0,
         settings: Settings | None = None,
     ) -> None:
         _validate_bge_endpoint(base_url, settings)

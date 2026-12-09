@@ -74,7 +74,9 @@ class ComplianceWorker:
             return CohereRetrievalAdapter(self._settings)
         if self._retrieval_port is not None:
             return self._retrieval_port
-        return HttpBgeM3Adapter(base_url=self._settings.model_service_url)
+        return HttpBgeM3Adapter(
+            base_url=self._settings.model_service_url, settings=self._settings
+        )
 
     async def _resolve_llm_port(self) -> LlmPort:
         if self._llm_port is not None:
@@ -298,7 +300,11 @@ async def run_worker(
     active_settings = settings or Settings()
     active_settings.enforce_sovereign_env()
     configure_logging(active_settings.log_level)
-    init_tracing("compliance-copilot-worker", active_settings.otlp_endpoint)
+    init_tracing(
+        "compliance-copilot-worker",
+        active_settings.otlp_endpoint,
+        sovereign_mode=active_settings.sovereign_mode,
+    )
 
     engine = create_async_engine_from_url(active_settings.database_url)
     session_factory = create_session_factory(engine)

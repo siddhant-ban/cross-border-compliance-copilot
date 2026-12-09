@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from compliance_copilot.adapters.bge_http_adapter import DeterministicFakeRetrievalAdapter
 from compliance_copilot.adapters.s3_object_store import InMemoryObjectStore
 from compliance_copilot.adapters.vllm_adapter import DeterministicFallbackLlmAdapter
-from compliance_copilot.config import UPL_DISCLAIMER_TEXT, Settings
+from compliance_copilot.config import UPL_DISCLAIMER_TEXT, Settings, SovereigntyViolationError
 from compliance_copilot.db.models import (
     AuditFindingRow,
     AuditReportRow,
@@ -605,5 +605,68 @@ class TestEvalEndpointsAndDashboard:
                 assert "case-01-gep45-drift" in ui_evals.text
                 assert UPL_DISCLAIMER_TEXT in ui_evals.text
                 assert ui_evals.headers["X-Compliance-Disclaimer"] == UPL_DISCLAIMER_HEADER
+        finally:
+            await qdrant.close()
+
+
+class TestSovereignEntrypointWiring:
+    async def test_worker_web_and_cli_enforce_enclave_model_service_and_otlp_guards(
+        self,
+        db_session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        from compliance_copilot.api.app import create_app
+        from compliance_copilot.cli import _resolve_retrieval_port as cli_resolve_retrieval_port
+        from compliance_copilot.worker import ComplianceWorker
+
+        bad_model_settings = Settings(
+            _env_file=None,
+            sovereign_mode=SovereignMode.ENCLAVE,
+            model_service_url="https://us.external-bge.example.com",
+        )
+        store = InMemoryObjectStore()
+        qdrant = AsyncQdrantClient(":memory:")
+        try:
+            # 1. CLI retrieval port wiring
+            with pytest.raises(SovereigntyViolationError):
+                cli_resolve_retrieval_port(bad_model_settings, RetrievalProfile.BGE_M3)
+
+            # 2. Worker retrieval port wiring
+            worker = ComplianceWorker(
+                settings=bad_model_settings,
+                session_factory=db_session_factory,
+                object_store=store,
+                qdrant=qdrant,
+            )
+            with pytest.raises(SovereigntyViolationError):
+                worker._resolve_retrieval_port(RetrievalProfile.BGE_M3)
+
+            # 3. FastAPI create_app lifespan wiring for model_service_url & otlp_endpoint
+            app_bad_model = create_app(
+                bad_model_settings,
+                session_factory=db_session_factory,
+                object_store=store,
+                qdrant=qdrant,
+                llm_port=DeterministicFallbackLlmAdapter(),
+            )
+            with pytest.raises(SovereigntyViolationError):
+                async with app_bad_model.router.lifespan_context(app_bad_model):
+                    pass
+
+            bad_otlp_settings = Settings(
+                _env_file=None,
+                sovereign_mode=SovereignMode.ENCLAVE,
+                otlp_endpoint="https://us.otlp.vendor.com/v1/traces",
+            )
+            app_bad_otlp = create_app(
+                bad_otlp_settings,
+                session_factory=db_session_factory,
+                object_store=store,
+                qdrant=qdrant,
+                model_port=DeterministicFakeRetrievalAdapter(RetrievalProfile.BGE_M3),
+                llm_port=DeterministicFallbackLlmAdapter(),
+            )
+            with pytest.raises(SovereigntyViolationError):
+                async with app_bad_otlp.router.lifespan_context(app_bad_otlp):
+                    pass
         finally:
             await qdrant.close()
