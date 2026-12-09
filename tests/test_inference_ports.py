@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -220,6 +223,24 @@ class TestSovereignCohereGuardsRF1:
         assert res.parsed.score == 9
         assert res.usage.total_tokens == 150
 
+    async def test_whitespace_cohere_api_key_healthcheck_false_and_resolver_falls_back(
+        self, httpx_mock: HTTPXMock
+    ) -> None:
+        hybrid_ws = Settings(
+            _env_file=None,
+            sovereign_mode=SovereignMode.DEV_HYBRID,
+            cohere_api_key="   ",
+        )
+        mock_client = AsyncMock()
+        ret = CohereRetrievalAdapter(hybrid_ws, client=mock_client)
+        chat = CohereChatAdapter(hybrid_ws, client=mock_client)
+        assert await ret.healthcheck() is False
+        assert await chat.healthcheck() is False
+
+        httpx_mock.add_exception(httpx.ConnectError("Connection refused"))
+        resolved = await resolve_llm_port(hybrid_ws)
+        assert isinstance(resolved, DeterministicFallbackLlmAdapter)
+
 
 class TestBgeHttpAndFakeRetrievalAdapters:
     async def test_http_bge_m3_adapter_maps_embed_rerank_and_healthz(
@@ -296,6 +317,23 @@ class TestBgeHttpAndFakeRetrievalAdapters:
         assert math.isclose(reranked[0].score, 0.97, rel_tol=1e-6)
 
         assert await adapter.healthcheck() is True
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "https://us.external-bge.example.com",
+            "https://ca.external-bge.example.com",
+            "http://remote-gpu.internal:8081",
+        ],
+    )
+    def test_http_bge_m3_adapter_rejects_external_urls_in_enclave(self, bad_url: str) -> None:
+        enclave = Settings(_env_file=None, sovereign_mode=SovereignMode.ENCLAVE)
+        with pytest.raises(SovereigntyViolationError):
+            HttpBgeM3Adapter(base_url=bad_url, settings=enclave)
+
+        # Local / internal service hostnames remain permitted in enclave
+        ok = HttpBgeM3Adapter(base_url="http://model-service:8081", settings=enclave)
+        assert ok.collection_name == "compliance_bge_m3"
 
     async def test_deterministic_fake_retrieval_adapter(self) -> None:
         adapter = DeterministicFakeRetrievalAdapter()
@@ -468,3 +506,68 @@ class TestModelServiceApp:
 
         with pytest.raises(ValueError):
             BgeM3ModelEngine(batch_size=32)
+
+    def test_bge_m3_engine_double_checked_locking_prevents_duplicate_load(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import torch
+        import transformers
+
+        tokenizer_calls = 0
+        embed_model_calls = 0
+        count_lock = threading.Lock()
+        barrier = threading.Barrier(6)
+
+        def _fake_tokenizer_from_pretrained(*_args: Any, **_kwargs: Any) -> MagicMock:
+            nonlocal tokenizer_calls
+            time.sleep(0.03)
+            with count_lock:
+                tokenizer_calls += 1
+            return MagicMock()
+
+        def _fake_embed_model_from_pretrained(*_args: Any, **_kwargs: Any) -> MagicMock:
+            nonlocal embed_model_calls
+            with count_lock:
+                embed_model_calls += 1
+            model = MagicMock()
+            model.to.return_value = model
+            model.eval.return_value = model
+            return model
+
+        def _fake_rerank_model_from_pretrained(*_args: Any, **_kwargs: Any) -> MagicMock:
+            model = MagicMock()
+            model.to.return_value = model
+            model.eval.return_value = model
+            return model
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        monkeypatch.setattr(
+            transformers.AutoTokenizer,
+            "from_pretrained",
+            _fake_tokenizer_from_pretrained,
+        )
+        monkeypatch.setattr(
+            transformers.AutoModel,
+            "from_pretrained",
+            _fake_embed_model_from_pretrained,
+        )
+        monkeypatch.setattr(
+            transformers.AutoModelForSequenceClassification,
+            "from_pretrained",
+            _fake_rerank_model_from_pretrained,
+        )
+
+        engine = BgeM3ModelEngine(batch_size=8, max_length=256, use_fp16=False)
+
+        def _worker() -> None:
+            barrier.wait(timeout=5.0)
+            engine.load()
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = [pool.submit(_worker) for _ in range(6)]
+            for fut in futures:
+                fut.result()
+
+        assert embed_model_calls == 1
+        assert tokenizer_calls == 2
+        assert engine.device_info()["models_loaded"] is True

@@ -28,7 +28,16 @@ _KV_LINE_RE = re.compile(r"^\s*(?:[-*•]\s*)?([^:\n]{2,80}?)\s*:\s*(.+?)\s*$")
 _TABLE_ROW_RE = re.compile(r"^\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$")
 _INCOTERM_RE = re.compile(r"\b(EXW|FCA|CPT|CIP|DAP|DPU|DDP|FAS|FOB|CFR|CIF)\b")
 _EXPLICIT_KEY_BITS_RE = re.compile(
-    r"\b(?:aes[- ]?(56|128|192|256)|(\d{2,4})[- ]?(?:bit|bits))\b",
+    r"\b(?:"
+    r"aes[- ]?(56|128|192|256)\b"
+    r"|(?:key(?:\s+length|\s+size)?|symmetric(?:\s+key)?|cipher|encrypt\w*|crypto\w*"
+    r"|cl[ée](?:\s+sym[ée]trique)?|chiffre\w*)"
+    r"(?:\s*[:=]\s*|\s+(?:of|is|at|length|size|de|[àa])\s+|\s+)(\d{2,4})[- ]?(?:bit|bits)\b"
+    r"|(\d{2,4})[- ]?(?:bit|bits)(?:\s+(?:symmetric|secret|session|master|encryption|"
+    r"cryptographic|de|[àa]))?\s+"
+    r"(?:key|symmetric|cipher|encrypt\w*|crypto\w*|aes|chacha20|3des|des|tls|ssl|"
+    r"cl[ée]|chiffre\w*)\b"
+    r")",
     re.IGNORECASE,
 )
 _ENCRYPTION_TERM_RE = re.compile(
@@ -38,6 +47,11 @@ _ENCRYPTION_TERM_RE = re.compile(
 _NO_ENCRYPTION_RE = re.compile(
     r"\b(?:no\s+encryption|without\s+encryption|unencrypted|aucun\s+chiffrement|"
     r"sans\s+chiffrement|non\s+chiffr[ée])\b",
+    re.IGNORECASE,
+)
+_NO_CRYPTO_PROSE_RE = re.compile(
+    r"\b(?:no|without|aucun(?:e)?|sans)\s+(?:encryption|cryptograph\w*|crypto\w*|chiffre\w*)"
+    r"|\b(?:unencrypted|non\s+chiffr[ée])\b",
     re.IGNORECASE,
 )
 _BESPOKE_CRYPTO_RE = re.compile(
@@ -124,9 +138,9 @@ _FALSE_TOKENS = frozenset(
 
 def _norm_key(raw: str) -> str:
     cleaned = unicodedata.normalize("NFKC", raw).casefold()
-    cleaned = re.sub(r"[*_`]+", "", cleaned)
+    cleaned = re.sub(r"[*`]+", "", cleaned)
     cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" :-")
+    cleaned = re.sub(r"[\s_]+", " ", cleaned).strip(" :-")
     return cleaned
 
 
@@ -252,17 +266,55 @@ def _collect_structured_kv(text: str) -> dict[str, Any]:
     return kv
 
 
-def _lookup(kv: dict[str, Any], aliases: Sequence[str]) -> Any:
+_UNSAFE_SUBSTRING_PREFIXES = (
+    "non-",
+    "non ",
+    "no ",
+    "not ",
+    "pre-",
+    "pre ",
+    "post-",
+    "post ",
+    "without ",
+    "sans ",
+    "aucun ",
+    "aucune ",
+)
+_UNSAFE_SUBSTRING_WORDS_RE = re.compile(
+    r"\b(?:exemption|exempt|note|comment|check|exclusion|except)\b"
+)
+
+
+def _lookup_entry(kv: dict[str, Any], aliases: Sequence[str]) -> tuple[bool, Any]:
     for alias in aliases:
         norm_alias = _norm_key(alias)
         if norm_alias in kv:
-            return kv[norm_alias]
+            return True, kv[norm_alias]
     for alias in aliases:
         norm_alias = _norm_key(alias)
+        if len(norm_alias.split()) < 2:
+            continue
+        pattern = re.compile(rf"(?<!\w){re.escape(norm_alias)}(?!\w)")
         for k, v in kv.items():
-            if norm_alias in k:
-                return v
-    return None
+            if k.startswith(_UNSAFE_SUBSTRING_PREFIXES) or _UNSAFE_SUBSTRING_WORDS_RE.search(k):
+                continue
+            if pattern.search(k):
+                return True, v
+    return False, None
+
+
+def _lookup(kv: dict[str, Any], aliases: Sequence[str]) -> Any:
+    _, val = _lookup_entry(kv, aliases)
+    return val
+
+
+def _extract_prose_key_bits(text: str) -> int | None:
+    bits: list[int] = []
+    for match in _EXPLICIT_KEY_BITS_RE.finditer(text):
+        val_str = match.group(1) or match.group(2) or match.group(3)
+        if val_str is not None:
+            bits.append(int(val_str))
+    return max(bits) if bits else None
 
 
 def _extract_contract(text: str) -> ExtractedContract:
@@ -392,6 +444,7 @@ def _extract_invoice(text: str) -> ExtractedCommercialInvoice:
                 "software royalty included",
                 "royalty included",
                 "inclut redevance logicielle",
+                "inclut la redevance logicielle",
                 "redevance logicielle incluse",
                 "redevance incluse",
             ],
@@ -405,6 +458,7 @@ def _extract_invoice(text: str) -> ExtractedCommercialInvoice:
                 "includes assists",
                 "assists included",
                 "inclut apports",
+                "inclut les apports",
                 "apports inclus",
             ],
         )
@@ -453,7 +507,9 @@ def _extract_invoice(text: str) -> ExtractedCommercialInvoice:
                 "hs code",
                 "tariff code",
                 "code sh",
+                "code tarifaire sh",
                 "classement sh",
+                "classification sh",
                 "numéro tarifaire",
                 "numero tarifaire",
             ],
@@ -548,13 +604,22 @@ def _extract_cusma(text: str) -> ExtractedCusmaCertificate:
         )
     )
     exporter = _clean_val(
-        _lookup(kv, ["exporter_name", "exporter name", "exporter", "exportateur"])
+        _lookup(
+            kv,
+            ["exporter_name", "exporter name", "exporter", "exportateur", "nom de l'exportateur"],
+        )
     )
     producer = _clean_val(
-        _lookup(kv, ["producer_name", "producer name", "producer", "producteur"])
+        _lookup(
+            kv,
+            ["producer_name", "producer name", "producer", "producteur", "nom du producteur"],
+        )
     )
     importer = _clean_val(
-        _lookup(kv, ["importer_name", "importer name", "importer", "importateur"])
+        _lookup(
+            kv,
+            ["importer_name", "importer name", "importer", "importateur", "nom de l'importateur"],
+        )
     )
     hs_cls = _clean_val(
         _lookup(
@@ -565,6 +630,7 @@ def _extract_cusma(text: str) -> ExtractedCusmaCertificate:
                 "hs tariff",
                 "hs code",
                 "classement sh",
+                "classification sh",
                 "code sh",
             ],
         )
@@ -634,20 +700,28 @@ def _extract_tech_spec(text: str) -> ExtractedTechSpec:
             "encryption used",
             "utilise le chiffrement",
             "chiffrement utilisé",
+            "chiffrement utilise",
             "chiffrement",
             "encryption",
         ],
     )
     uses_enc_bool = _parse_bool(uses_enc_raw)
     if uses_enc_bool is None:
-        if _NO_ENCRYPTION_RE.search(text):
+        positive_text = _NO_CRYPTO_PROSE_RE.sub(" ", text)
+        has_positive_enc = bool(
+            _ENCRYPTION_TERM_RE.search(positive_text)
+            or _EXPLICIT_KEY_BITS_RE.search(positive_text)
+        )
+        if has_positive_enc:
+            uses_enc = True
+        elif _NO_ENCRYPTION_RE.search(text):
             uses_enc = False
         else:
-            uses_enc = bool(_ENCRYPTION_TERM_RE.search(text))
+            uses_enc = False
     else:
         uses_enc = uses_enc_bool
 
-    key_bits_raw = _lookup(
+    key_bits_found, key_bits_raw = _lookup_entry(
         kv,
         [
             "symmetric_key_bits",
@@ -660,15 +734,14 @@ def _extract_tech_spec(text: str) -> ExtractedTechSpec:
             "longueur de clé",
             "longueur de cle",
             "taille de clé",
+            "taille de cle",
         ],
     )
     key_bits = _parse_int(key_bits_raw)
-    if key_bits is None and key_bits_raw is None:
-        # Only inspect prose for explicit numeric bit-length; plain "AES encryption" stays None.
-        bit_match = _EXPLICIT_KEY_BITS_RE.search(text)
-        if bit_match:
-            val_str = bit_match.group(1) or bit_match.group(2)
-            key_bits = int(val_str)
+    if key_bits is None and not key_bits_found:
+        # Only inspect prose for explicit numeric crypto bit-length when no structured
+        # key_length / symmetric_key_bits field was provided; plain "AES encryption" stays None.
+        key_bits = _extract_prose_key_bits(text)
 
     mass_market_raw = _lookup(
         kv,
@@ -694,17 +767,22 @@ def _extract_tech_spec(text: str) -> ExtractedTechSpec:
         [
             "is_custom_bespoke_crypto",
             "custom/bespoke crypto",
+            "custom bespoke crypto",
             "custom crypto",
             "bespoke crypto",
             "cryptographie sur mesure",
             "chiffrement personnalisé",
+            "chiffrement personnalise",
         ],
     )
     bespoke_bool = _parse_bool(bespoke_raw)
     is_bespoke = bool(_BESPOKE_CRYPTO_RE.search(text)) if bespoke_bool is None else bespoke_bool
 
     eccn_hint = _clean_val(
-        _lookup(kv, ["eccn_or_ecl_hint", "eccn", "ecl", "ecl hint", "classification"])
+        _lookup(
+            kv,
+            ["eccn_or_ecl_hint", "eccn", "ecl", "ecl hint", "classification", "indice eccn ou lec"],
+        )
     )
     enc_desc = _clean_val(
         _lookup(

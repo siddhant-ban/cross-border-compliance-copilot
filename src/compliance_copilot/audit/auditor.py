@@ -519,8 +519,24 @@ class PacketAuditor:
             raise
         except Exception:
             async with self._session_factory() as session, session.begin():
-                sess_row = await session.get(AuditSessionRow, session_id)
-                if sess_row is not None:
-                    sess_row.status = "failed"
-                    sess_row.updated_at = datetime.now(UTC)
+                lease_active = True
+                if (
+                    job_id is not None
+                    and expected_worker_id is not None
+                    and expected_attempts is not None
+                ):
+                    try:
+                        await self._assert_lease_active(
+                            session,
+                            job_id=job_id,
+                            expected_worker_id=expected_worker_id,
+                            expected_attempts=expected_attempts,
+                        )
+                    except StaleLeaseError:
+                        lease_active = False
+                if lease_active:
+                    sess_row = await session.get(AuditSessionRow, session_id)
+                    if sess_row is not None and sess_row.status != "completed":
+                        sess_row.status = "failed"
+                        sess_row.updated_at = datetime.now(UTC)
             raise

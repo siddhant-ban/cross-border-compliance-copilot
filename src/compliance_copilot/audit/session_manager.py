@@ -75,6 +75,16 @@ def _cast_severity(raw: str) -> Literal["critical", "high", "medium", "low"]:
     return "high"
 
 
+def _validate_session_id(session_id: str) -> str:
+    if not session_id or not session_id.strip():
+        raise ValueError("session_id must not be empty or whitespace.")
+    if "/" in session_id or "\\" in session_id or ".." in session_id:
+        raise ValueError(
+            f"Invalid session_id {session_id!r}: path separators and '..' are disallowed."
+        )
+    return session_id
+
+
 class SessionManager:
     """Manages isolated deal-packet sessions, ObjectStore uploads, and complete RF-2 purge."""
 
@@ -95,7 +105,10 @@ class SessionManager:
         session_id: str | None = None,
     ) -> str:
         """Create a new isolated audit session row and return its session_id."""
-        resolved_id = session_id or str(uuid.uuid4())
+        if session_id is not None:
+            resolved_id = _validate_session_id(session_id)
+        else:
+            resolved_id = str(uuid.uuid4())
         now = datetime.now(UTC)
 
         async with self._session_factory() as session, session.begin():
@@ -289,6 +302,7 @@ class SessionManager:
 
     async def delete_session(self, session_id: str) -> bool:
         """Purge all ObjectStore objects under sessions/{session_id}/ and cascade delete DB rows."""
+        _validate_session_id(session_id)
         await self._object_store.delete_prefix(f"sessions/{session_id}/")
         async with self._session_factory() as session, session.begin():
             sess_row = await session.get(AuditSessionRow, session_id)

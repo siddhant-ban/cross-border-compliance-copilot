@@ -130,7 +130,7 @@ class CohereRetrievalAdapter:
 
     async def healthcheck(self) -> bool:
         self._settings.assert_external_saas_allowed("cohere_api")
-        return bool(self._settings.cohere_api_key)
+        return bool((self._settings.cohere_api_key or "").strip())
 
 
 class CohereChatAdapter:
@@ -208,4 +208,4 @@ class CohereChatAdapter:
 
     async def healthcheck(self) -> bool:
         self._settings.assert_external_saas_allowed("cohere_api")
-        return bool(self._settings.cohere_api_key)
+        return bool((self._settings.cohere_api_key or "").strip())

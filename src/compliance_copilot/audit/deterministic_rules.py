@@ -765,6 +765,33 @@ def check_gac_export_controls(
         )
         return results
 
+    if spec.symmetric_key_bits <= 0:
+        results.append(
+            DeterministicCheckResult(
+                rule_id="GAC-CRYPTO-THRESHOLD",
+                authority=Authority.GAC,
+                rule_title="GAC ECL 5-2.A.2 Encryption Threshold & GEP-45 Eligibility",
+                verdict=VerdictStatus.INSUFFICIENT_EVIDENCE,
+                severity="critical",
+                rationale=(
+                    f"Symmetric key length ({spec.symmetric_key_bits} bits) is non-positive "
+                    "and invalid; cannot verify ECL 5-2.A.2 control threshold."
+                ),
+                remediation=(
+                    "Confirm a valid positive symmetric key length (bits) in the technical "
+                    "specification."
+                ),
+                evidence_facts={
+                    "uses_encryption": True,
+                    "symmetric_key_bits": spec.symmetric_key_bits,
+                    "is_mass_market_retail": spec.is_mass_market_retail,
+                    "destination_country": dest,
+                },
+                target_section_ids=["GAC-ECL-5-2", "5-2.A.2", "GAC-GEP-41", "GAC-GEP-45"],
+            )
+        )
+        return results
+
     if spec.symmetric_key_bits <= 56:
         results.append(
             DeterministicCheckResult(

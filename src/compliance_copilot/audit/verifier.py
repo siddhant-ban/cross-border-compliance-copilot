@@ -16,14 +16,16 @@ from compliance_copilot.domain.models import CitationSpan, VerdictStatus
 from compliance_copilot.retrieval.retriever import RetrievalBundle, RetrievedClause
 
 _WHITESPACE_RE = re.compile(r"\s+")
+_MARKDOWN_INLINE_RE = re.compile(r"[*`]+")
 _HEADER_LINE_RE = re.compile(r"^\[(?:CBSA|CUSMA|GAC)\s*\|[^\]]*\]$")
 
 
 def normalize_text(s: str) -> str:
-    """Normalize text with Unicode NFKC, casefold, and collapsed single-space whitespace."""
+    """Normalize text with NFKC, casefold, stripped Markdown markers, and collapsed whitespace."""
     nfkc = unicodedata.normalize("NFKC", s)
     folded = nfkc.casefold()
-    return _WHITESPACE_RE.sub(" ", folded).strip()
+    stripped_md = _MARKDOWN_INLINE_RE.sub("", folded)
+    return _WHITESPACE_RE.sub(" ", stripped_md).strip()
 
 
 def _extract_clause_excerpt(clause: RetrievedClause, min_quote_len: int = 20) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -34,6 +35,7 @@ class S3ObjectStore:
         self._bucket = bucket
         self._region = region
         self._bucket_checked = False
+        self._bucket_lock = threading.Lock()
         if client is not None:
             self._client: S3Client = client
         else:
@@ -48,19 +50,27 @@ class S3ObjectStore:
     def _ensure_bucket_sync(self) -> None:
         if self._bucket_checked:
             return
-        try:
-            self._client.head_bucket(Bucket=self._bucket)
-        except ClientError as exc:
-            if not _is_not_found_error(exc):
-                raise
-            if self._region == "us-east-1":
-                self._client.create_bucket(Bucket=self._bucket)
-            else:
-                self._client.create_bucket(
-                    Bucket=self._bucket,
-                    CreateBucketConfiguration={"LocationConstraint": self._region},  # type: ignore[typeddict-item]
-                )
-        self._bucket_checked = True
+        with self._bucket_lock:
+            if self._bucket_checked:
+                return
+            try:
+                self._client.head_bucket(Bucket=self._bucket)
+            except ClientError as exc:
+                if not _is_not_found_error(exc):
+                    raise
+                try:
+                    if self._region == "us-east-1":
+                        self._client.create_bucket(Bucket=self._bucket)
+                    else:
+                        self._client.create_bucket(
+                            Bucket=self._bucket,
+                            CreateBucketConfiguration={"LocationConstraint": self._region},  # type: ignore[typeddict-item]
+                        )
+                except ClientError as create_exc:
+                    code = str(create_exc.response.get("Error", {}).get("Code", ""))
+                    if code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
+                        raise
+            self._bucket_checked = True
 
     def _put_bytes_sync(self, key: str, data: bytes, content_type: str) -> str:
         self._ensure_bucket_sync()

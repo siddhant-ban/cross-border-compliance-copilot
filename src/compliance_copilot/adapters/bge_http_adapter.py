@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -13,8 +14,38 @@ from compliance_copilot.adapters.local_bm25 import (
     fold_and_tokenize,
     murmurhash3_x86_32,
 )
-from compliance_copilot.domain.models import RetrievalProfile
+from compliance_copilot.config import Settings, SovereigntyViolationError
+from compliance_copilot.domain.models import RetrievalProfile, SovereignMode
 from compliance_copilot.ports.retrieval_models import HybridVector, RankedCandidate
+
+_LOCAL_BGE_HOSTS = frozenset(
+    {"localhost", "127.0.0.1", "::1", "model-service", "test", "testserver"}
+)
+
+
+def _validate_bge_endpoint(base_url: str, settings: Settings | None) -> None:
+    normalized = base_url.strip().lower()
+    parsed = urlparse(normalized)
+    host = parsed.hostname or (
+        normalized.split("/")[0].split(":")[0] if "://" not in normalized else ""
+    )
+    if (
+        host.startswith(("us.", "global."))
+        or "://us." in normalized
+        or "://global." in normalized
+    ):
+        raise SovereigntyViolationError(
+            f"Cross-region endpoint {base_url!r} for model_service violates "
+            "Canadian sovereignty constraints."
+        )
+    if (
+        settings is not None
+        and settings.sovereign_mode == SovereignMode.ENCLAVE
+        and host not in _LOCAL_BGE_HOSTS
+    ):
+        raise SovereigntyViolationError(
+            f"External model_service endpoint {base_url!r} is forbidden in SOVEREIGN_MODE=enclave."
+        )
 
 
 class HttpBgeM3Adapter:
@@ -25,10 +56,13 @@ class HttpBgeM3Adapter:
         base_url: str = "http://localhost:8081",
         client: httpx.AsyncClient | None = None,
         timeout_seconds: float = 60.0,
+        settings: Settings | None = None,
     ) -> None:
+        _validate_bge_endpoint(base_url, settings)
         self._base_url = base_url.rstrip("/")
         self._client = client
         self._timeout = timeout_seconds
+        self._settings = settings
 
     @property
     def profile(self) -> RetrievalProfile:
@@ -39,6 +73,7 @@ class HttpBgeM3Adapter:
         return RetrievalProfile.BGE_M3.collection_name
 
     async def _post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        _validate_bge_endpoint(self._base_url, self._settings)
         url = f"{self._base_url}{path}"
         if self._client is not None:
             response = await self._client.post(url, json=payload, timeout=self._timeout)
@@ -95,6 +130,7 @@ class HttpBgeM3Adapter:
         return reranked[:top_n]
 
     async def healthcheck(self) -> bool:
+        _validate_bge_endpoint(self._base_url, self._settings)
         url = f"{self._base_url}/healthz"
         try:
             if self._client is not None:

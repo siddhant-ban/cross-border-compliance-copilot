@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
 
@@ -85,6 +86,7 @@ class BgeM3ModelEngine:
         self.use_fp16 = use_fp16
 
         self._models_loaded = False
+        self._load_lock = threading.Lock()
         self._device = "cpu"
         self._embed_tokenizer: Any = None
         self._embed_model: Any = None
@@ -95,39 +97,42 @@ class BgeM3ModelEngine:
     def load(self) -> None:
         if self._models_loaded:
             return
-        import torch
-        from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
+        with self._load_lock:
+            if self._models_loaded:
+                return
+            import torch
+            from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
-        local_only = (
-            os.getenv("HF_HUB_OFFLINE") == "1" or os.getenv("TRANSFORMERS_OFFLINE") == "1"
-        )
-        has_cuda = torch.cuda.is_available()
-        self._device = "cuda:0" if has_cuda else "cpu"
-        dtype = torch.float16 if (has_cuda and self.use_fp16) else torch.float32
-
-        tokenizer_cls: Any = AutoTokenizer
-        self._embed_tokenizer = tokenizer_cls.from_pretrained(
-            self.embed_model_name, local_files_only=local_only
-        )
-        self._embed_model = (
-            AutoModel.from_pretrained(
-                self.embed_model_name, torch_dtype=dtype, local_files_only=local_only
+            local_only = (
+                os.getenv("HF_HUB_OFFLINE") == "1" or os.getenv("TRANSFORMERS_OFFLINE") == "1"
             )
-            .to(self._device)
-            .eval()
-        )
+            has_cuda = torch.cuda.is_available()
+            self._device = "cuda:0" if has_cuda else "cpu"
+            dtype = torch.float16 if (has_cuda and self.use_fp16) else torch.float32
 
-        self._rerank_tokenizer = tokenizer_cls.from_pretrained(
-            self.rerank_model_name, local_files_only=local_only
-        )
-        self._rerank_model = (
-            AutoModelForSequenceClassification.from_pretrained(
-                self.rerank_model_name, torch_dtype=dtype, local_files_only=local_only
+            tokenizer_cls: Any = AutoTokenizer
+            self._embed_tokenizer = tokenizer_cls.from_pretrained(
+                self.embed_model_name, local_files_only=local_only
             )
-            .to(self._device)
-            .eval()
-        )
-        self._models_loaded = True
+            self._embed_model = (
+                AutoModel.from_pretrained(
+                    self.embed_model_name, torch_dtype=dtype, local_files_only=local_only
+                )
+                .to(self._device)
+                .eval()
+            )
+
+            self._rerank_tokenizer = tokenizer_cls.from_pretrained(
+                self.rerank_model_name, local_files_only=local_only
+            )
+            self._rerank_model = (
+                AutoModelForSequenceClassification.from_pretrained(
+                    self.rerank_model_name, torch_dtype=dtype, local_files_only=local_only
+                )
+                .to(self._device)
+                .eval()
+            )
+            self._models_loaded = True
 
     def embed(
         self, texts: Sequence[str], is_query: bool = False

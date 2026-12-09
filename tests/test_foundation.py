@@ -163,6 +163,32 @@ class TestDomainModelsAndObservability:
         with tracer.start_as_current_span("test-span") as span:
             assert span is not None
 
+    @pytest.mark.parametrize(
+        "bad_otlp_endpoint",
+        [
+            "https://us.otlp.vendor.com/v1/traces",
+            "https://otlp.ca-vendor.example.com/v1/traces",
+            "http://remote-collector:4318/v1/traces",
+        ],
+    )
+    def test_init_tracing_rejects_external_otlp_endpoints_in_enclave(
+        self, bad_otlp_endpoint: str
+    ) -> None:
+        with pytest.raises(SovereigntyViolationError):
+            init_tracing(
+                "compliance-copilot-test",
+                otlp_endpoint=bad_otlp_endpoint,
+                sovereign_mode=SovereignMode.ENCLAVE,
+            )
+
+        # Local OTLP endpoint remains allowed in enclave
+        local_tracer = init_tracing(
+            "compliance-copilot-test",
+            otlp_endpoint="http://localhost:4318/v1/traces",
+            sovereign_mode=SovereignMode.ENCLAVE,
+        )
+        assert local_tracer is not None
+
 
 class TestObjectStore:
     async def test_in_memory_object_store_crud_and_health(self) -> None:
@@ -261,6 +287,39 @@ class TestObjectStore:
 
         with pytest.raises(ObjectNotFoundError):
             await store.get_bytes("sessions/s1/doc.txt")
+
+    async def test_s3_object_store_handles_bucket_already_owned_by_you(self) -> None:
+        mock_client = MagicMock()
+        objects: dict[str, bytes] = {}
+
+        def head_bucket(Bucket: str) -> dict[str, Any]:
+            raise ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "HeadBucket")
+
+        def create_bucket(**_kwargs: Any) -> dict[str, Any]:
+            raise ClientError(
+                {"Error": {"Code": "BucketAlreadyOwnedByYou", "Message": "Owned"}},
+                "CreateBucket",
+            )
+
+        def put_object(Bucket: str, Key: str, Body: bytes, ContentType: str) -> dict[str, Any]:
+            objects[Key] = Body
+            return {"ETag": "mock-etag"}
+
+        mock_client.head_bucket.side_effect = head_bucket
+        mock_client.create_bucket.side_effect = create_bucket
+        mock_client.put_object.side_effect = put_object
+
+        store = S3ObjectStore(
+            endpoint_url="http://localhost:9000",
+            access_key="minioadmin",
+            secret_key="minioadmin",
+            bucket="compliance-copilot",
+            client=mock_client,
+        )
+        key = await store.put_bytes("sessions/s-race/doc.txt", b"race-safe")
+        assert key == "sessions/s-race/doc.txt"
+        assert objects["sessions/s-race/doc.txt"] == b"race-safe"
+        mock_client.create_bucket.assert_called_once()
 
 
 class TestDatabaseSchemaAndCascades:

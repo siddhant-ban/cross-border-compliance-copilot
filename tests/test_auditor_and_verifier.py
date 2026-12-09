@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from qdrant_client import AsyncQdrantClient
 from sqlalchemy import select
@@ -480,6 +482,59 @@ class TestCitationVerifierRF4:
         assert len(qa_spans) == 1
         assert qa_spans[0].verified is True
 
+    def test_markdown_emphasis_and_code_markers_normalized_without_false_downgrade(
+        self,
+    ) -> None:
+        verifier = CitationVerifier()
+        clause = RetrievedClause(
+            chunk_id="chunk-md-1",
+            doc_id="GAC-GEP-45",
+            authority=Authority.GAC,
+            section_id="GEP-45-Sec-3",
+            heading_path=["GEP-45", "Section 3"],
+            page_start=1,
+            text=(
+                "[GAC | GAC-GEP-45 | GEP-45-Sec-3 | p.1]\n"
+                "**General Export Permit No. 45** authorizes the export of "
+                "`eligible cryptographic goods` to listed allied destinations."
+            ),
+            parent_text=(
+                "**General Export Permit No. 45** authorizes the export of "
+                "`eligible cryptographic goods` to listed allied destinations."
+            ),
+            score=0.95,
+        )
+        bundle = RetrievalBundle(
+            query="GEP-45 markdown emphasis",
+            profile=RetrievalProfile.BGE_M3,
+            corpus_snapshot_id="snap-v1",
+            clauses=[clause],
+            retrieve_ms=1.0,
+            rerank_ms=0.5,
+        )
+        cand = CandidateFinding(
+            obligation_id="GAC-CRYPTO-THRESHOLD",
+            authority=Authority.GAC,
+            rule_title="GEP-45 Check",
+            verdict=VerdictStatus.PASS,
+            rationale="Cleared under GEP-45.",
+            citations=[
+                CitationClaim(
+                    doc_id="GAC-GEP-45",
+                    section_id="GEP-45-Sec-3",
+                    verbatim_quote=(
+                        "General Export Permit No. 45 authorizes the export of "
+                        "eligible cryptographic goods to listed allied destinations."
+                    ),
+                )
+            ],
+        )
+        verified = verifier.verify_finding(cand, bundle)
+        assert verified.verdict == VerdictStatus.PASS
+        assert verified.downgrade_reason is None
+        assert len(verified.citations) == 1
+        assert verified.citations[0].verified is True
+
 
 class TestSessionManagerAndRF2Isolation:
     async def test_session_lifecycle_and_complete_purge_rf2(
@@ -590,6 +645,22 @@ class TestSessionManagerAndRF2Isolation:
             assert (
                 await session.scalars(select(QaTurnRow).where(QaTurnRow.session_id == sess_1))
             ).all() == []
+
+    @pytest.mark.parametrize("bad_session_id", ["", "   ", "sess-1/sub", "../bad", "a\\b"])
+    async def test_session_id_validation_rejects_empty_and_traversal(
+        self,
+        db_session_factory: async_sessionmaker[AsyncSession],
+        bad_session_id: str,
+    ) -> None:
+        store = InMemoryObjectStore()
+        mgr = SessionManager(session_factory=db_session_factory, object_store=store)
+        tx = TransactionProfile(direction="import", product_kind="hybrid")
+
+        with pytest.raises(ValueError):
+            await mgr.create_session(transaction=tx, session_id=bad_session_id)
+
+        with pytest.raises(ValueError):
+            await mgr.delete_session(bad_session_id)
 
 
 class TestPacketAuditorAndEndToEndInvariants:
@@ -929,6 +1000,188 @@ class TestPacketAuditorAndEndToEndInvariants:
             assert sess_row_2 is not None and sess_row_2.status == "completed"
             assert len(reports_2) == 1
             assert reports_2[0].id == winner_2.report_id
+
+        await qdrant.close()
+
+    async def test_rf5_stale_worker_mid_flight_exception_preserves_completed_session(
+        self,
+        db_session_factory: async_sessionmaker[AsyncSession],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        qdrant = AsyncQdrantClient(":memory:")
+        retriever, adapter = await _seed_corpus(db_session_factory, qdrant, snapshot_id="snap-v1")
+        store = InMemoryObjectStore()
+        mgr = SessionManager(session_factory=db_session_factory, object_store=store)
+        queue = PostgresJobQueue(db_session_factory)
+
+        tx = TransactionProfile(
+            direction="import",
+            product_kind="hybrid",
+            origin_country="US",
+            destination_country="CA",
+            cusma_claimed=False,
+        )
+
+        # 1. PacketAuditor.run_audit mid-flight ReadTimeout after lease stolen
+        session_id_1 = await mgr.create_session(transaction=tx, title="Midflight Auditor Guard")
+        await mgr.upload_document(
+            session_id=session_id_1,
+            filename="contract.md",
+            raw_bytes=b"Mandatory Software Royalty: CAD 8,000.00 as a condition of sale.",
+            document_role=DocumentRole.CONTRACT,
+        )
+        job_id_1 = await queue.enqueue(
+            JobType.PACKET_AUDIT,
+            {"session_id": session_id_1, "corpus_snapshot_id": "snap-v1"},
+            idempotency_key=f"audit:{session_id_1}:snap-v1",
+        )
+        claim_a = await queue.claim_next("worker-a", lease_seconds=-1)
+        assert claim_a is not None and claim_a.attempts == 1
+
+        entered_retrieve = asyncio.Event()
+        release_worker_a = asyncio.Event()
+
+        async def _pausing_retrieve(*args: Any, **kwargs: Any) -> Any:
+            entered_retrieve.set()
+            await release_worker_a.wait()
+            raise httpx.ReadTimeout("simulated model-service timeout for stale worker-a")
+
+        pausing_retriever = HybridRetriever(
+            qdrant=qdrant,
+            model_port=adapter,
+            session_factory=db_session_factory,
+        )
+        monkeypatch.setattr(pausing_retriever, "retrieve", _pausing_retrieve)
+
+        stale_auditor = PacketAuditor(
+            session_factory=db_session_factory,
+            object_store=store,
+            retriever=pausing_retriever,
+            llm_port=DeterministicFallbackLlmAdapter(),
+        )
+        winner_auditor = PacketAuditor(
+            session_factory=db_session_factory,
+            object_store=store,
+            retriever=retriever,
+            llm_port=DeterministicFallbackLlmAdapter(),
+        )
+
+        worker_a_task = asyncio.create_task(
+            stale_auditor.run_audit(
+                session_id=session_id_1,
+                corpus_snapshot_id="snap-v1",
+                profile=RetrievalProfile.BGE_M3,
+                job_id=claim_a.id,
+                expected_worker_id="worker-a",
+                expected_attempts=1,
+            )
+        )
+        await entered_retrieve.wait()
+
+        # Worker B reclaims expired lease and completes the audit cleanly
+        claim_b = await queue.claim_next("worker-b", lease_seconds=120)
+        assert claim_b is not None and claim_b.attempts == 2
+        winner_report = await winner_auditor.run_audit(
+            session_id=session_id_1,
+            corpus_snapshot_id="snap-v1",
+            profile=RetrievalProfile.BGE_M3,
+            job_id=claim_b.id,
+            expected_worker_id="worker-b",
+            expected_attempts=2,
+        )
+        assert (
+            await queue.complete(
+                claim_b.id,
+                result={"report_id": winner_report.report_id},
+                worker_id="worker-b",
+                expected_attempts=2,
+            )
+            is True
+        )
+
+        # Unblock stale Worker A -> raises ReadTimeout, must NOT mark session failed
+        release_worker_a.set()
+        with pytest.raises(httpx.ReadTimeout):
+            await worker_a_task
+
+        async with db_session_factory() as session:
+            sess_row_1 = await session.get(AuditSessionRow, session_id_1)
+            reports_1 = (
+                await session.scalars(
+                    select(AuditReportRow).where(AuditReportRow.session_id == session_id_1)
+                )
+            ).all()
+            assert sess_row_1 is not None and sess_row_1.status == "completed"
+            assert len(reports_1) == 1
+            assert reports_1[0].id == winner_report.report_id
+            assert (await session.get(JobRow, job_id_1)) is not None
+
+        # 2. ComplianceWorker.run_once mid-flight ReadTimeout after lease stolen
+        session_id_2 = await mgr.create_session(transaction=tx, title="Midflight Worker Guard")
+        await mgr.upload_document(
+            session_id=session_id_2,
+            filename="contract.md",
+            raw_bytes=b"Mandatory Software Royalty: CAD 9,000.00 as a condition of sale.",
+            document_role=DocumentRole.CONTRACT,
+        )
+        job_id_2 = await queue.enqueue(
+            JobType.PACKET_AUDIT,
+            {"session_id": session_id_2, "corpus_snapshot_id": "snap-v1"},
+            idempotency_key=f"audit:{session_id_2}:snap-v1",
+        )
+
+        entered_embed = asyncio.Event()
+        release_embed = asyncio.Event()
+
+        class _TimeoutOnceAdapter(DeterministicFakeRetrievalAdapter):
+            async def embed_query(self, text: str) -> Any:
+                entered_embed.set()
+                await release_embed.wait()
+                raise httpx.ReadTimeout("simulated worker-a embed timeout")
+
+        worker_a = ComplianceWorker(
+            settings=Settings(
+                _env_file=None, sovereign_mode=SovereignMode.ENCLAVE, worker_lease_seconds=-1
+            ),
+            session_factory=db_session_factory,
+            object_store=store,
+            qdrant=qdrant,
+            retrieval_port=_TimeoutOnceAdapter(RetrievalProfile.BGE_M3),
+            llm_port=DeterministicFallbackLlmAdapter(),
+            worker_id="worker-a",
+        )
+        worker_a_run = asyncio.create_task(worker_a.run_once())
+        await entered_embed.wait()
+
+        # Worker B reclaims expired lease and finishes via real ComplianceWorker
+        worker_b = ComplianceWorker(
+            settings=Settings(
+                _env_file=None, sovereign_mode=SovereignMode.ENCLAVE, worker_lease_seconds=120
+            ),
+            session_factory=db_session_factory,
+            object_store=store,
+            qdrant=qdrant,
+            retrieval_port=adapter,
+            llm_port=DeterministicFallbackLlmAdapter(),
+            worker_id="worker-b",
+        )
+        assert await worker_b.run_once() is True
+
+        release_embed.set()
+        assert await worker_a_run is True
+
+        async with db_session_factory() as session:
+            sess_row_2 = await session.get(AuditSessionRow, session_id_2)
+            job_row_2 = await session.get(JobRow, job_id_2)
+            reports_2 = (
+                await session.scalars(
+                    select(AuditReportRow).where(AuditReportRow.session_id == session_id_2)
+                )
+            ).all()
+            assert sess_row_2 is not None and sess_row_2.status == "completed"
+            assert job_row_2 is not None and job_row_2.status == JobStatus.COMPLETED.value
+            assert job_row_2.worker_id == "worker-b"
+            assert len(reports_2) == 1
 
         await qdrant.close()
 

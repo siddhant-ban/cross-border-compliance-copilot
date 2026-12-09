@@ -11,6 +11,7 @@ from compliance_copilot.audit.deterministic_rules import (
     check_gac_export_controls,
     evaluate_cusma_rvc,
 )
+from compliance_copilot.audit.extractor import PacketExtractor
 from compliance_copilot.audit.playbooks import PlaybookRegistry
 from compliance_copilot.audit.schemas import (
     CandidateFinding,
@@ -33,7 +34,12 @@ from compliance_copilot.audit.schemas import (
     TransactionProfile,
     VerifiedFinding,
 )
-from compliance_copilot.domain.models import Authority, CitationSpan, VerdictStatus
+from compliance_copilot.domain.models import (
+    Authority,
+    CitationSpan,
+    DocumentRole,
+    VerdictStatus,
+)
 
 
 def _valid_cusma_cert(**overrides: object) -> ExtractedCusmaCertificate:
@@ -252,6 +258,124 @@ class TestGacExportControls:
         results = check_gac_export_controls(tx, spec)
         crypto = next(r for r in results if r.rule_id == "GAC-CRYPTO-THRESHOLD")
         assert crypto.verdict == VerdictStatus.INSUFFICIENT_EVIDENCE
+
+    @pytest.mark.parametrize("bad_bits", [0, -128])
+    def test_rf3_non_positive_key_bits_never_passes(self, bad_bits: int) -> None:
+        tx = TransactionProfile(
+            direction="export",
+            product_kind="software",
+            destination_country="US",
+            end_user_type="commercial",
+        )
+        spec = ExtractedTechSpec(
+            uses_encryption=True,
+            symmetric_key_bits=bad_bits,
+            is_mass_market_retail=False,
+        )
+        results = check_gac_export_controls(tx, spec)
+        crypto = next(r for r in results if r.rule_id == "GAC-CRYPTO-THRESHOLD")
+        assert crypto.verdict == VerdictStatus.INSUFFICIENT_EVIDENCE
+
+    def test_rf3_extractor_prose_negation_and_lookup_bypass_regressions(self) -> None:
+        extractor = PacketExtractor()
+        tx_cn = TransactionProfile(
+            direction="export",
+            product_kind="hybrid",
+            origin_country="CA",
+            destination_country="CN",
+            end_user_type="commercial",
+        )
+
+        # Case 1: negated legacy phrase must not mask active AES-256 encryption -> FAIL to CN
+        pkt_1 = extractor.extract(
+            session_id="rf3-case-1",
+            documents=[
+                (
+                    DocumentRole.TECH_SPEC,
+                    "Legacy telemetry mode: no encryption. Primary transport mode: AES-256 "
+                    "encryption.\nis_mass_market_retail: true",
+                )
+            ],
+            tx=tx_cn,
+        )
+        assert pkt_1.tech_spec is not None
+        assert pkt_1.tech_spec.uses_encryption is True
+        assert pkt_1.tech_spec.symmetric_key_bits == 256
+        res_1 = check_gac_export_controls(tx_cn, pkt_1.tech_spec)
+        assert (
+            next(r for r in res_1 if r.rule_id == "GAC-CRYPTO-THRESHOLD").verdict
+            == VerdictStatus.FAIL
+        )
+
+        # Case 2: unrelated "Non-encryption note: no" must not suppress Algorithm: AES-256
+        pkt_2 = extractor.extract(
+            session_id="rf3-case-2",
+            documents=[
+                (
+                    DocumentRole.TECH_SPEC,
+                    "Non-encryption note: no\nAlgorithm: AES-256\nis_mass_market_retail: true",
+                )
+            ],
+            tx=tx_cn,
+        )
+        assert pkt_2.tech_spec is not None
+        assert pkt_2.tech_spec.uses_encryption is True
+        assert pkt_2.tech_spec.symmetric_key_bits == 256
+        res_2 = check_gac_export_controls(tx_cn, pkt_2.tech_spec)
+        assert (
+            next(r for r in res_2 if r.rule_id == "GAC-CRYPTO-THRESHOLD").verdict
+            == VerdictStatus.FAIL
+        )
+
+        # Case 3: explicit key_length: unspecified must stay None despite 128-bit in prose
+        tx_us = TransactionProfile(
+            direction="export",
+            product_kind="software",
+            origin_country="CA",
+            destination_country="US",
+            end_user_type="commercial",
+        )
+        pkt_3 = extractor.extract(
+            session_id="rf3-case-3",
+            documents=[
+                (
+                    DocumentRole.TECH_SPEC,
+                    "uses_encryption: true\n"
+                    "key_length: unspecified\n"
+                    "is_mass_market_retail: false\n"
+                    "Supports 128-bit peer sessions.",
+                )
+            ],
+            tx=tx_us,
+        )
+        assert pkt_3.tech_spec is not None
+        assert pkt_3.tech_spec.uses_encryption is True
+        assert pkt_3.tech_spec.symmetric_key_bits is None
+        res_3 = check_gac_export_controls(tx_us, pkt_3.tech_spec)
+        assert (
+            next(r for r in res_3 if r.rule_id == "GAC-CRYPTO-THRESHOLD").verdict
+            == VerdictStatus.INSUFFICIENT_EVIDENCE
+        )
+
+        # Case 4: "32-bit ARM microcontroller with AES encryption." must not misparse 32
+        pkt_4 = extractor.extract(
+            session_id="rf3-case-4",
+            documents=[
+                (
+                    DocumentRole.TECH_SPEC,
+                    "32-bit ARM microcontroller with AES encryption.\nMass-Market Retail: true",
+                )
+            ],
+            tx=tx_us,
+        )
+        assert pkt_4.tech_spec is not None
+        assert pkt_4.tech_spec.uses_encryption is True
+        assert pkt_4.tech_spec.symmetric_key_bits is None
+        res_4 = check_gac_export_controls(tx_us, pkt_4.tech_spec)
+        assert (
+            next(r for r in res_4 if r.rule_id == "GAC-CRYPTO-THRESHOLD").verdict
+            == VerdictStatus.INSUFFICIENT_EVIDENCE
+        )
 
     def test_bespoke_crypto_requires_expert_ruling(self) -> None:
         tx = TransactionProfile(

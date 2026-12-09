@@ -427,7 +427,9 @@ async def resolve_llm_port(
     except httpx.HTTPError:
         pass
 
-    if settings.sovereign_mode == SovereignMode.DEV_HYBRID and settings.cohere_api_key:
+    if settings.sovereign_mode == SovereignMode.DEV_HYBRID and (
+        settings.cohere_api_key or ""
+    ).strip():
         return CohereChatAdapter(settings)
 
     return DeterministicFallbackLlmAdapter()
